@@ -5,3 +5,4 @@ infra/*.tfvars
 build/
 .cachebro/
 __pycache__/
+tests/*.mp4

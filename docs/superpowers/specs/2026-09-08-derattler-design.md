@@ -110,7 +110,7 @@ One runnable check per non-trivial unit, stdlib `unittest`, no frameworks:
 ## Known ceilings (each marked `# ponytail:` in code)
 - **15 min per job** — roughly 2–3 min of 1080p or ~40 s of 4K per clip (to be measured on the first real run). Upgrade: same script in a Fargate Spot task started by EventBridge `RunTask`; nothing else changes.
 - **State from S3 listing** — fine to a few hundred jobs within the 7-day window. Upgrade: DynamoDB table.
-- **Fixed vidstab parameters** — `smoothing=30`, `shakiness=5`. Upgrade: a strength select in the UI passed as S3 object metadata (`x-amz-meta-smoothing`) via the presigned POST fields.
+- **Fixed vidstab parameters** — `smoothing=30`, `shakiness=8`, `optzoom=1`. Upgrade: a strength select in the UI passed as S3 object metadata (`x-amz-meta-smoothing`) via the presigned POST fields.
 - **Local Terraform state** — one laptop. Upgrade: S3 backend when a second machine or GitHub Actions deploy shows up.
 - **Deploy from laptop** — `make deploy`. Upgrade: GitHub Actions with OIDC role, when pushing should deploy.
 

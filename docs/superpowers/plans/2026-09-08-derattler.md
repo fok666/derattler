@@ -17,7 +17,7 @@
 - Upload cap `2147483648` bytes via presigned-POST `content-length-range`. Presigned URLs expire in 3600 s.
 - S3 lifecycle: expire at 7 days, abort multipart at 1 day. CloudWatch log retention 14 days.
 - Auth: header `Authorization: Bearer <APP_TOKEN>` compared with `hmac.compare_digest`. `GET /` is the only unauthenticated route.
-- vidstab: `shakiness=5:accuracy=15`, `smoothing=30:optzoom=1:interpol=bicubic`, `unsharp=5:5:0.8:3:3:0.4`. Output `libx264 -preset fast -crf 20 -pix_fmt yuv420p -c:a aac -movflags +faststart`. Preview: first 15 s, `hstack` original|stabilized, each `scale=-2:360`, no audio.
+- vidstab: `shakiness=8:accuracy=15`, `smoothing=30:optzoom=1:interpol=bicubic`, `unsharp=5:5:0.8:3:3:0.4`. Output `libx264 -preset fast -crf 20 -pix_fmt yuv420p -c:a aac -movflags +faststart`. Preview: first 15 s, `hstack` original|stabilized, each `scale=-2:360`, no audio.
 - Job id: `YYYYMMDD-HHMMSS-xxxx` (4 hex). Job status precedence: `error.txt` → failed; `stabilized.mp4` → done; `started` older than 16 min → failed ("timed out"); `started` → processing; else queued.
 - Ponytail: no new dependencies, stdlib `unittest`, every deliberate ceiling gets a `# ponytail:` comment naming the upgrade path.
 - Tests run inside `public.ecr.aws/lambda/python:3.12` (arm64) via `make test`; never require ffmpeg on the host.
@@ -119,7 +119,7 @@ import os, shutil, subprocess, time, urllib.parse
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg"))
 # ponytail: fixed strength; pass smoothing via x-amz-meta-smoothing on the upload when a knob is wanted
-SHAKINESS, SMOOTHING = 5, 30
+SHAKINESS, SMOOTHING = 8, 30
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 
 

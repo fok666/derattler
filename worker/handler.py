@@ -3,7 +3,7 @@ import os, shutil, subprocess, time, urllib.parse
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg"))
 # ponytail: fixed strength; pass smoothing via x-amz-meta-smoothing on the upload when a knob is wanted
-SHAKINESS, SMOOTHING = 5, 30
+SHAKINESS, SMOOTHING = 8, 30
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 
 
