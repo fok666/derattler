@@ -6,11 +6,12 @@ terraform {
   # ponytail: local state, one laptop; S3 backend when a second machine or CI deploys
 }
 
-variable "profile" { default = "fok666" }
+variable "profile" { default = "default" }
 variable "region" { default = "eu-west-1" }
-variable "app_token" { sensitive = true } # any long random string; the UI prompts for it
-variable "budget_email" { default = "" }  # empty disables the $10/month account-wide budget alarm
-variable "arch" { default = "x86_64" }    # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
+variable "app_token" { sensitive = true }          # any long random string; the UI prompts for it
+variable "budget_email" { default = "" }           # empty disables the $10/month account-wide budget alarm
+variable "instance_type" { default = "c7a.large" } # long jobs: fastest single thread per $; spot ~ $0.047/h in eu-west-1
+variable "arch" { default = "x86_64" }             # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
 
 provider "aws" {
   profile = var.profile
@@ -32,13 +33,23 @@ resource "aws_s3_bucket" "b" {
 
 resource "aws_s3_bucket_lifecycle_configuration" "b" {
   bucket = aws_s3_bucket.b.id
-  rule {
-    id     = "expire-everything"
-    status = "Enabled"
-    filter {}
-    expiration { days = 7 }
-    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  dynamic "rule" {
+    for_each = toset(["in/", "long/", "out/"]) # code/ must survive
+    content {
+      id     = "expire-${trimsuffix(rule.value, "/")}"
+      status = "Enabled"
+      filter { prefix = rule.value }
+      expiration { days = 7 }
+      abort_incomplete_multipart_upload { days_after_initiation = 1 }
+    }
   }
+}
+
+resource "aws_s3_object" "worker_code" { # pulled by spot instances; same zip the Lambda runs
+  bucket = aws_s3_bucket.b.id
+  key    = "code/worker.zip"
+  source = "${path.module}/../build/worker.zip"
+  etag   = filemd5("${path.module}/../build/worker.zip")
 }
 
 resource "aws_s3_bucket_cors_configuration" "b" {
@@ -58,6 +69,11 @@ resource "aws_s3_bucket_notification" "b" {
     lambda_function_arn = aws_lambda_function.worker.arn
     events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "in/"
+  }
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.worker.arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "long/"
   }
   depends_on = [aws_lambda_permission.s3]
 }
@@ -111,8 +127,57 @@ resource "aws_iam_role_policy" "worker" {
     Statement = [
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = "${aws_s3_bucket.b.arn}/in/*" },
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.b.arn}/out/*" },
+      { Effect = "Allow", Action = ["ec2:RunInstances", "ec2:CreateTags"], Resource = "*" },
+      { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.instance.arn },
+      { Effect = "Allow", Action = ["ssm:GetParameters"], Resource = "arn:aws:ssm:${var.region}::parameter/aws/service/ami-amazon-linux-latest/*" },
     ]
   })
+}
+
+# ---------- spot instances for long jobs ----------
+data "aws_iam_policy_document" "ec2_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ec2.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "instance" {
+  name               = "${local.name}-instance"
+  assume_role_policy = data.aws_iam_policy_document.ec2_assume.json
+}
+
+resource "aws_iam_role_policy" "instance" {
+  role = aws_iam_role.instance.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.b.arn}/long/*", "${aws_s3_bucket.b.arn}/code/*"] },
+      { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.b.arn}/out/*" },
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "instance" {
+  name = "${local.name}-instance"
+  role = aws_iam_role.instance.name
+}
+
+data "aws_vpc" "default" { default = true }
+
+resource "aws_security_group" "instance" {
+  name        = "${local.name}-instance"
+  description = "derattler spot worker: no ingress"
+  vpc_id      = data.aws_vpc.default.id
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
 }
 
 # ---------- lambdas ----------
@@ -167,6 +232,14 @@ resource "aws_lambda_function" "worker" {
   timeout                        = 900   # ponytail: 15 min ceiling per clip, Fargate Spot when it bites
   reserved_concurrent_executions = 2
   ephemeral_storage { size = 10240 }
+  environment {
+    variables = {
+      INSTANCE_TYPE        = var.instance_type
+      INSTANCE_PROFILE_ARN = aws_iam_instance_profile.instance.arn
+      SECURITY_GROUP_ID    = aws_security_group.instance.id
+      CODE_KEY             = aws_s3_object.worker_code.key
+    }
+  }
   depends_on = [aws_cloudwatch_log_group.worker, aws_iam_role_policy_attachment.worker_logs]
 }
 

@@ -6,8 +6,8 @@ one Terraform file. Idle cost ≈ $0; about $0.09 per minute of 1080p video.
 
 ## Deploy
 
-    printf 'app_token = "%s"\nbudget_email = "you@example.com"\n' "$(openssl rand -hex 24)" > infra/terraform.tfvars
-    make deploy          # downloads static ffmpeg, zips, terraform apply (profile fok666, eu-west-1)
+    printf 'profile = "your-aws-profile"\napp_token = "%s"\nbudget_email = "you@example.com"\n' "$(openssl rand -hex 24)" > infra/terraform.tfvars
+    make deploy          # downloads static ffmpeg, zips, terraform apply (profile/region from infra/terraform.tfvars)
 
 Open the printed `url`, paste the `app_token` when prompted, pick a video.
 
@@ -22,6 +22,9 @@ Open the printed `url`, paste the `app_token` when prompted, pick a video.
   so the ceiling is ≈ 1.5 min of 1080p per clip (4K: ~20 s). Longer → `error.txt`. Upgrade: same worker in Fargate Spot.
 - x86_64 by default: vidstab's detector is single-threaded and ran 1.7x faster than arm64 (193 s vs 331 s), which also
   makes it cheaper per clip. `make ARCH=arm64 deploy` switches.
+- Long clips run on a one-shot `c7a.large` spot instance (≈ $0.047/h; a 10-min 1080p clip ≈ 1 h ≈ $0.05). The browser
+  pre-ticks "long video" from the file's duration × resolution; toggle it if the guess is wrong. Hard cap 6 h per job; the
+  instance terminates itself. If spot is reclaimed the job shows "failed" after 16 min of silence: tick the box and upload again.
 - 2 GB per upload. Files vanish after 7 days.
 - Fixed strength (`smoothing=30`). Upgrade: pass `x-amz-meta-smoothing` on upload.
 - Terraform state is local to this machine.
