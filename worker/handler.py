@@ -6,6 +6,51 @@ FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(_
 SHAKINESS, SMOOTHING = 8, 30
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 
+# ---- long jobs: one-shot spot instance running this same file ----
+USER_DATA = """#!/bin/bash
+# derattler long-job worker. Runs once; the instance terminates on shutdown (InstanceInitiatedShutdownBehavior=terminate).
+trap 'shutdown -h now' EXIT
+export AWS_DEFAULT_REGION={region}
+B={bucket}; K="{key}"; O=out/{job}
+cd /tmp || exit 1
+aws s3 cp s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . && chmod +x ffmpeg
+touch hb; (while true; do aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1; sleep 60; done) &
+IN=in.${{K##*.}}
+aws s3 cp "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp err.txt s3://$B/$O/error.txt; exit 1; }}
+timeout 6h python3 -c "import handler, time; handler.stabilize('$IN', 'stabilized.mp4', 'preview.mp4', time.monotonic() + 6 * 3600)" 2> err.txt
+rc=$?
+if [ $rc -eq 0 ]; then
+  aws s3 cp stabilized.mp4 s3://$B/$O/stabilized.mp4 --content-type video/mp4
+  aws s3 cp preview.mp4 s3://$B/$O/preview.mp4 --content-type video/mp4
+else
+  [ $rc -eq 124 ] && echo "timed out after 6 h" >> err.txt
+  tail -c 4000 err.txt | aws s3 cp - s3://$B/$O/error.txt
+fi
+"""
+
+
+def launch(bucket, key, job):
+    """Start a one-shot spot instance for a long job; fall back to on-demand once if spot has no capacity."""
+    import boto3
+    ec2 = boto3.client("ec2")
+    params = dict(
+        ImageId="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+        InstanceType=os.environ["INSTANCE_TYPE"], MinCount=1, MaxCount=1,
+        UserData=USER_DATA.format(bucket=bucket, key=key, job=job, code_key=os.environ["CODE_KEY"], region=os.environ["AWS_REGION"]),
+        IamInstanceProfile={"Arn": os.environ["INSTANCE_PROFILE_ARN"]},
+        SecurityGroupIds=[os.environ["SECURITY_GROUP_ID"]],
+        InstanceInitiatedShutdownBehavior="terminate",
+        MetadataOptions={"HttpTokens": "required"},
+        BlockDeviceMappings=[{"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 30, "VolumeType": "gp3", "DeleteOnTermination": True}}],
+        TagSpecifications=[{"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": f"derattler-{job}"}, {"Key": "derattler-job", "Value": job}]}],
+    )
+    try:
+        ec2.run_instances(**params, InstanceMarketOptions={"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time", "InstanceInterruptionBehavior": "terminate"}})
+    except ec2.exceptions.ClientError as e:
+        # ponytail: any spot ClientError falls back to on-demand once; narrow to specific codes when one shows up in error.txt
+        print(f"spot launch failed ({e.response['Error']['Code']}), falling back to on-demand")
+        ec2.run_instances(**params)
+
 
 def _run(cmd, timeout):
     p = subprocess.run([cmd[0], "-hide_banner", *cmd[1:]], capture_output=True, text=True, timeout=timeout)
@@ -35,9 +80,15 @@ def handler(event, context):
     s3 = boto3.client("s3")
     rec = event["Records"][0]["s3"]
     bucket, key = rec["bucket"]["name"], urllib.parse.unquote_plus(rec["object"]["key"])
-    job = key.split("/")[1]
+    prefix, job = key.split("/")[:2]
     outp = f"out/{job}/"
     s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")
+    if prefix == "long":  # too long for Lambda: hand it to a spot instance and return
+        try:
+            launch(bucket, key, job)
+        except Exception as e:
+            s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not start the spot instance: {e}".encode()[:4000])
+        return
     work = f"/tmp/{job}"
     os.makedirs(work, exist_ok=True)
     src, out, prev = f"{work}/in{os.path.splitext(key)[1]}", f"{work}/stabilized.mp4", f"{work}/preview.mp4"

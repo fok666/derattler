@@ -17,5 +17,18 @@ class StabilizeTest(unittest.TestCase):
             self.assertIn(dims, info, path)
 
 
+
+class UserDataTest(unittest.TestCase):
+    def test_user_data_renders_job_and_guards(self):
+        import handler
+        ud = handler.USER_DATA.format(bucket="b", key="long/20260908-000000-abcd/x.mp4", job="20260908-000000-abcd",
+                                      code_key="code/worker.zip", region="eu-west-1")
+        self.assertTrue(ud.startswith("#!/bin/bash"))
+        for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
+                       "timeout 6h", "trap 'shutdown -h now' EXIT", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
+                       "handler.stabilize("):
+            self.assertIn(needle, ud)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=ud, text=True, capture_output=True).returncode, 0, "bash syntax")
+
 if __name__ == "__main__":
     unittest.main()

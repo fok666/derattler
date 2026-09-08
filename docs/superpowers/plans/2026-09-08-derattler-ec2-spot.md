@@ -56,7 +56,7 @@ class UserDataTest(unittest.TestCase):
         ud = handler.USER_DATA.format(bucket="b", key="long/20260908-000000-abcd/x.mp4", job="20260908-000000-abcd",
                                       code_key="code/worker.zip", region="eu-west-1")
         self.assertTrue(ud.startswith("#!/bin/bash"))
-        for needle in ("s3://b/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
+        for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
                        "timeout 6h", "trap 'shutdown -h now' EXIT", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
                        "handler.stabilize("):
             self.assertIn(needle, ud)
