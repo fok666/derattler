@@ -1,4 +1,4 @@
-ARCH      ?= arm64                 # or x86_64; must match infra var "arch"
+ARCH      ?= x86_64                # or arm64; must match infra var "arch"
 PLATFORM   = $(if $(filter x86_64,$(ARCH)),amd64,arm64)
 FFMPEG_URL = https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-$(if $(filter x86_64,$(ARCH)),amd64,arm64)-static.tar.xz
 PY_IMG     = public.ecr.aws/lambda/python:3.12
