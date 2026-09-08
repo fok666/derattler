@@ -8,7 +8,7 @@ MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 
 
 def _run(cmd, timeout):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([cmd[0], "-hide_banner", *cmd[1:]], capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         raise RuntimeError("\n".join(p.stderr.splitlines()[-50:]))
 
