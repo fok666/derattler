@@ -23,7 +23,7 @@ def derive(out, now):
         return "done", None
     if "started" in out:
         if (now - out["started"]).total_seconds() > STALE_S:
-            return "failed", "timed out: worker died before reporting (clip too long for the 15-minute limit?)"
+            return "failed", "worker stopped reporting (Lambda 15-minute limit hit, or the spot instance was reclaimed)"
         return "processing", None
     return "queued", None
 
@@ -40,15 +40,15 @@ def list_jobs():
             p = o["Key"].split("/", 2)
             if len(p) != 3 or not JOB_ID.fullmatch(p[1]):
                 continue
-            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "out": {}})
-            if p[0] == "in":
-                j["name"] = p[2]
-            else:
+            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "lambda", "out": {}})
+            if p[0] in ("in", "long"):
+                j["name"], j["backend"] = p[2], "ec2" if p[0] == "long" else "lambda"
+            elif p[0] == "out":
                 j["out"][p[2]] = o["LastModified"]
     result = []
     for j in sorted(jobs.values(), key=lambda j: j["id"], reverse=True):
         status, err = derive(j["out"], now)
-        r = {"id": j["id"], "name": j["name"], "status": status}
+        r = {"id": j["id"], "name": j["name"], "backend": j["backend"], "status": status}
         if status == "failed":
             r["error"] = err or s3.get_object(Bucket=BUCKET, Key=f"out/{j['id']}/error.txt")["Body"].read().decode()[:4000]
         if status == "done":
@@ -59,16 +59,17 @@ def list_jobs():
     return result
 
 
-def create_job(filename):
+def create_job(filename, backend=None):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
-    post = s3.generate_presigned_post(BUCKET, f"in/{job_id}/{name}",
+    prefix = "long" if backend == "ec2" else "in"  # long/ -> spot instance, in/ -> Lambda (see worker)
+    post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}",
                                       Conditions=[["content-length-range", 0, MAX_BYTES]], ExpiresIn=URL_TTL)
-    return {"id": job_id, **post}
+    return {"id": job_id, "backend": "ec2" if prefix == "long" else "lambda", **post}
 
 
 def delete_job(job_id):
-    for prefix in (f"in/{job_id}/", f"out/{job_id}/"):
+    for prefix in (f"in/{job_id}/", f"long/{job_id}/", f"out/{job_id}/"):
         keys = [{"Key": o["Key"]} for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
                 for o in page.get("Contents", [])]
         if keys:
@@ -90,7 +91,7 @@ def handler(event, context):
     if method == "POST" and path == "/jobs":
         raw = event.get("body") or "{}"
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
-        return _resp(200, create_job(str(body.get("filename", "video"))))
+        return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend")))
     m = re.fullmatch(r"/jobs/(\d{8}-\d{6}-[0-9a-f]{4})", path)
     if method == "DELETE" and m:
         delete_job(m.group(1))

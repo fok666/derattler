@@ -1,6 +1,7 @@
 import datetime as dt, os, unittest
 
-os.environ.update(BUCKET="test-bucket", APP_TOKEN="secret", AWS_DEFAULT_REGION="eu-west-1")
+os.environ.update(BUCKET="test-bucket", APP_TOKEN="secret", AWS_DEFAULT_REGION="eu-west-1",
+                  AWS_ACCESS_KEY_ID="AKIATEST", AWS_SECRET_ACCESS_KEY="testsecret")
 import handler  # noqa: E402  (needs env above)
 
 NOW = dt.datetime(2026, 9, 8, 12, 0, tzinfo=dt.timezone.utc)
@@ -15,7 +16,7 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual(handler.derive({"started": ago(3), "error.txt": ago(0)}, NOW), ("failed", None))
         status, err = handler.derive({"started": ago(20)}, NOW)
         self.assertEqual(status, "failed")
-        self.assertIn("timed out", err)
+        self.assertIn("stopped reporting", err)
 
 
 def event(method, path, auth=None):
@@ -38,6 +39,13 @@ class RouterTest(unittest.TestCase):
 
     def test_unknown_route_is_404(self):
         self.assertEqual(handler.handler(event("GET", "/nope", "Bearer secret"), None)["statusCode"], 404)
+
+
+class CreateJobTest(unittest.TestCase):
+    def test_backend_picks_prefix(self):
+        self.assertTrue(handler.create_job("a b.mp4", "ec2")["fields"]["key"].startswith("long/"))
+        self.assertTrue(handler.create_job("a b.mp4", "lambda")["fields"]["key"].startswith("in/"))
+        self.assertTrue(handler.create_job("a b.mp4", None)["fields"]["key"].endswith("/a_b.mp4"))
 
 
 if __name__ == "__main__":
