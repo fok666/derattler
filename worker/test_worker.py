@@ -26,7 +26,7 @@ class UserDataTest(unittest.TestCase):
         self.assertTrue(ud.startswith("#!/bin/bash"))
         for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
                        "timeout 6h", "trap 'shutdown -h now' EXIT", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
-                       "handler.stabilize("):
+                       "python3 handler.py "):
             self.assertIn(needle, ud)
         self.assertEqual(subprocess.run(["bash", "-n"], input=ud, text=True, capture_output=True).returncode, 0, "bash syntax")
 

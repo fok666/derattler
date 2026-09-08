@@ -17,7 +17,7 @@ aws s3 cp s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . &&
 touch hb; (while true; do aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1; sleep 60; done) &
 IN=in.${{K##*.}}
 aws s3 cp "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp err.txt s3://$B/$O/error.txt; exit 1; }}
-timeout 6h python3 -c "import handler, time; handler.stabilize('$IN', 'stabilized.mp4', 'preview.mp4', time.monotonic() + 6 * 3600)" 2> err.txt
+timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 2> err.txt
 rc=$?
 if [ $rc -eq 0 ]; then
   aws s3 cp stabilized.mp4 s3://$B/$O/stabilized.mp4 --content-type video/mp4
@@ -105,3 +105,11 @@ def handler(event, context):
         s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=str(e).encode()[:4000])
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS -> only the failure reason on stderr
+    import sys
+    try:
+        stabilize(sys.argv[1], sys.argv[2], sys.argv[3], time.monotonic() + float(sys.argv[4]))
+    except Exception as e:
+        sys.exit(str(e) or repr(e))

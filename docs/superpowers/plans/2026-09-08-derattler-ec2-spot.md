@@ -58,7 +58,7 @@ class UserDataTest(unittest.TestCase):
         self.assertTrue(ud.startswith("#!/bin/bash"))
         for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
                        "timeout 6h", "trap 'shutdown -h now' EXIT", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
-                       "handler.stabilize("):
+                       "python3 handler.py "):
             self.assertIn(needle, ud)
         self.assertEqual(subprocess.run(["bash", "-n"], input=ud, text=True, capture_output=True).returncode, 0, "bash syntax")
 ```
@@ -82,7 +82,7 @@ aws s3 cp s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . &&
 touch hb; (while true; do aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1; sleep 60; done) &
 IN=in.${{K##*.}}
 aws s3 cp "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp err.txt s3://$B/$O/error.txt; exit 1; }}
-timeout 6h python3 -c "import handler, time; handler.stabilize('$IN', 'stabilized.mp4', 'preview.mp4', time.monotonic() + 6 * 3600)" 2> err.txt
+timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 2> err.txt
 rc=$?
 if [ $rc -eq 0 ]; then
   aws s3 cp stabilized.mp4 s3://$B/$O/stabilized.mp4 --content-type video/mp4
