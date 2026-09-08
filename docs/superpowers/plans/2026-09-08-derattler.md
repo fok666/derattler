@@ -17,7 +17,7 @@
 - Upload cap `2147483648` bytes via presigned-POST `content-length-range`. Presigned URLs expire in 3600 s.
 - S3 lifecycle: expire at 7 days, abort multipart at 1 day. CloudWatch log retention 14 days.
 - Auth: header `Authorization: Bearer <APP_TOKEN>` compared with `hmac.compare_digest`. `GET /` is the only unauthenticated route.
-- vidstab: `shakiness=8:accuracy=15`, `smoothing=30:optzoom=1:interpol=bicubic`, `unsharp=5:5:0.8:3:3:0.4`. Output `libx264 -preset fast -crf 20 -pix_fmt yuv420p -c:a aac -movflags +faststart`. Preview: first 15 s, `hstack` original|stabilized, each `scale=-2:360`, no audio.
+- vidstab: `shakiness=8:accuracy=15`, `smoothing=30:optzoom=1:interpol=bicubic`, `unsharp=5:5:0.8:3:3:0.4`. Output `libx264 -preset fast -crf 20 -pix_fmt yuv420p -c:a aac -movflags +faststart`. Preview: first 15 s, `hstack` original|stabilized, each `scale=-2:480,setsar=1`, no audio.
 - Job id: `YYYYMMDD-HHMMSS-xxxx` (4 hex). Job status precedence: `error.txt` → failed; `stabilized.mp4` → done; `started` older than 16 min → failed ("timed out"); `started` → processing; else queued.
 - Ponytail: no new dependencies, stdlib `unittest`, every deliberate ceiling gets a `# ponytail:` comment naming the upgrade path.
 - Tests run inside `public.ecr.aws/lambda/python:3.12` (arm64) via `make test`; never require ffmpeg on the host.
@@ -96,7 +96,7 @@ class StabilizeTest(unittest.TestCase):
                         "-vf", "crop=320:240:40+30*sin(n/2):30+20*cos(n/3)", "-pix_fmt", "yuv420p", src],
                        check=True, capture_output=True)
         stabilize(src, out, prev, deadline=time.monotonic() + 120)
-        for path, dims in ((out, "320x240"), (prev, "960x360")):  # preview = two 480x360 panes
+        for path, dims in ((out, "320x240"), (prev, "1280x480")):  # preview = two 640x480 panes
             info = subprocess.run([FFMPEG, "-i", path], capture_output=True, text=True).stderr
             self.assertIn("Video: h264", info, path)
             self.assertIn(dims, info, path)
@@ -141,7 +141,7 @@ def stabilize(src, out, preview, deadline):
           "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-movflags", "+faststart", out], left())
     _run([FFMPEG, "-y", "-t", "15", "-i", src, "-t", "15", "-i", out,
-          "-filter_complex", "[0:v]scale=-2:360[a];[1:v]scale=-2:360[b];[a][b]hstack",
+          "-filter_complex", "[0:v]scale=-2:480,setsar=1[a];[1:v]scale=-2:480,setsar=1[b];[a][b]hstack",
           "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p",
           "-movflags", "+faststart", preview], left())
 

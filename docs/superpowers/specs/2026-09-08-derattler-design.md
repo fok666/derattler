@@ -63,7 +63,7 @@ Two source files that matter: `web/handler.py` (+ `web/index.html`) and
 2. Download to `/tmp/in.ext`.
 3. Pass 1: `ffmpeg -i in -vf vidstabdetect=shakiness=5:accuracy=15:result=/tmp/t.trf -f null -`
 4. Pass 2: `ffmpeg -i in -vf vidstabtransform=input=/tmp/t.trf:smoothing=30:optzoom=1:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4 -c:v libx264 -preset fast -crf 20 -c:a copy -movflags +faststart /tmp/stabilized.mp4`
-5. Preview: first 15 s, original|stabilized `hstack`, 360p tall, no audio → `/tmp/preview.mp4`.
+5. Preview: first 15 s, original|stabilized `hstack`, 480 px tall, no audio → `/tmp/preview.mp4`.
 6. Upload `stabilized.mp4`, `preview.mp4` to `out/{id}/`.
 7. On any failure (non-zero exit, or subprocess timeout set to `remaining_time − 30 s`): put `out/{id}/error.txt` with the last 50 lines of ffmpeg stderr (or "timed out: clip too long for the 15-minute Lambda limit").
 - Async invoke config: `maximum_retry_attempts = 0` (failures are deterministic; don't pay twice).

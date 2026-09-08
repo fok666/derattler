@@ -11,7 +11,7 @@ class StabilizeTest(unittest.TestCase):
                         "-vf", "crop=320:240:40+30*sin(n/2):30+20*cos(n/3)", "-pix_fmt", "yuv420p", src],
                        check=True, capture_output=True)
         stabilize(src, out, prev, deadline=time.monotonic() + 120)
-        for path, dims in ((out, "320x240"), (prev, "960x360")):  # preview = two 480x360 panes
+        for path, dims in ((out, "320x240"), (prev, "1280x480")):  # preview = two 640x480 panes
             info = subprocess.run([FFMPEG, "-i", path], capture_output=True, text=True).stderr
             self.assertIn("Video: h264", info, path)
             self.assertIn(dims, info, path)
