@@ -25,6 +25,7 @@
 <h1>derattler <small>video de-shaker</small></h1>
 <div class="card row">
   <input type="file" id="file" accept="video/*">
+  <label><input type="checkbox" id="long"> long video (spot EC2)</label>
   <button id="up">Stabilize</button>
   <span id="msg"></span>
   <a href="#" id="forget" class="right muted">forget token</a>
@@ -47,12 +48,30 @@ async function api(method, path, body) {
 
 $('#forget').onclick = e => { e.preventDefault(); localStorage.removeItem('token'); location.reload(); };
 
+// Lambda fits ≈ 200 megapixel·seconds (measured 193 s for 22 s × 1080×1920); 140 leaves a 30 % margin.
+const LAMBDA_BUDGET_MPS = 140;
+$('#file').onchange = () => {
+  const f = $('#file').files[0];
+  if (!f) return;
+  const v = document.createElement('video');
+  const url = URL.createObjectURL(f);
+  const decide = (mps, why) => {
+    $('#long').checked = mps == null || mps > LAMBDA_BUDGET_MPS;
+    $('#msg').textContent = why + ($('#long').checked ? ' → spot EC2' : ' → Lambda');
+    URL.revokeObjectURL(url);
+  };
+  v.preload = 'metadata';
+  v.onloadedmetadata = () => decide(v.duration * v.videoWidth * v.videoHeight / 1e6, `${Math.round(v.duration)} s @ ${v.videoWidth}x${v.videoHeight}`);
+  v.onerror = () => decide(null, 'could not read metadata');
+  v.src = url;
+};
+
 $('#up').onclick = async () => {
   const f = $('#file').files[0];
   if (!f) return;
   $('#msg').textContent = '';
   try {
-    const job = await api('POST', '/jobs', {filename: f.name});
+    const job = await api('POST', '/jobs', {filename: f.name, backend: $('#long').checked ? 'ec2' : 'lambda'});
     const fd = new FormData();
     for (const [k, v] of Object.entries(job.fields)) fd.append(k, v);
     fd.append('file', f);                       // S3 requires the file field last
@@ -77,7 +96,7 @@ async function refresh() {
   catch (e) { $('#jobs').innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   $('#jobs').innerHTML = jobs.map(j => `
     <div class="card">
-      <div class="row"><b>${esc(j.name)}</b><span class="badge ${j.status}">${j.status}</span><span class="id">${j.id}</span>
+      <div class="row"><b>${esc(j.name)}</b><span class="badge ${j.status}">${j.status}</span><span class="badge">${j.backend}</span><span class="id">${j.id}</span>
         ${j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : ''}
         <button class="right" data-del="${j.id}">Delete</button></div>
       ${j.preview_url ? `<video src="${esc(j.preview_url)}" controls muted loop autoplay playsinline></video><small>left: original · right: stabilized · first 15 s</small>` : ''}
