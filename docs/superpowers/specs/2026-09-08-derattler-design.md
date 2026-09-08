@@ -1,6 +1,6 @@
 # derattler — personal video stabilization service
 
-Date: 2026-09-08 · Status: draft, awaiting approval
+Date: 2026-09-08 · Status: approved, implemented, deployed
 
 ## Goal
 
@@ -18,7 +18,7 @@ deep-learning stabilizers (need GPUs), CI/CD deploy pipeline, custom domain.
 | Topic | Choice | Why |
 |---|---|---|
 | Algorithm | ffmpeg `vidstab` two-pass (`vidstabdetect` → `vidstabtransform`) | Classical, CPU-only, battle-tested, in a static ffmpeg binary. The awesome-list DL methods (DUT, DIFRINT, PWStableNet…) need a GPU and are research code. Gyroflow needs gyro logs phone MP4s don't carry. |
-| Compute | Lambda, arm64, 10 GB RAM (6 vCPU), 900 s timeout, 10 GB `/tmp` | Most serverless option, zero idle cost, no VPC/cluster/AMI. Ceiling: 15 min/job. |
+| Compute | Lambda, x86_64, 10 GB RAM (6 vCPU), 900 s timeout, 10 GB `/tmp` | Most serverless option, zero idle cost, no VPC/cluster/AMI. Ceiling: 15 min/job. x86_64 over arm64: vidstab's detector is single-threaded; measured 193 s vs 331 s on the same 22 s clip, and cheaper per clip despite the higher GB-s price. |
 | Queue | S3 `ObjectCreated` → Lambda async invoke, reserved concurrency 2, retries 0 | Lambda's async queue *is* a queue (buffers + retries throttles for 6 h). No SQS to configure. |
 | Job state | Derived from S3 object presence, no database | `in/{id}/…` = queued, `out/{id}/started` = processing, `out/{id}/stabilized.mp4` = done, `out/{id}/error.txt` = failed. |
 | Web | One Lambda behind a Function URL (HTTPS, free) serving `index.html` + JSON API | No API Gateway, no CloudFront, no S3 website (HTTP-only). |
@@ -58,7 +58,7 @@ Two source files that matter: `web/handler.py` (+ `web/index.html`) and
 - Lifecycle: expire objects under `in/` and `out/` at 7 days; abort incomplete multipart at 1 day.
 - Notification: `s3:ObjectCreated:*` on prefix `in/` → worker Lambda.
 
-### Worker Lambda (`worker/handler.py`, Python 3.12, arm64, 10240 MB, 900 s, 10 GB ephemeral)
+### Worker Lambda (`worker/handler.py`, Python 3.12, x86_64, 10240 MB, 900 s, 10 GB ephemeral)
 1. Parse S3 event → `id`, key. Put `out/{id}/started`.
 2. Download to `/tmp/in.ext`.
 3. Pass 1: `ffmpeg -i in -vf vidstabdetect=shakiness=5:accuracy=15:result=/tmp/t.trf -f null -`
@@ -70,7 +70,7 @@ Two source files that matter: `web/handler.py` (+ `web/index.html`) and
 - Reserved concurrency: 2.
 - ffmpeg auto-rotates by display-matrix metadata, so portrait phone clips stay portrait. HEVC input decodes fine; output is always H.264 so browsers can play it.
 
-### Web Lambda (`web/handler.py`, Python 3.12, arm64, 256 MB, 15 s)
+### Web Lambda (`web/handler.py`, Python 3.12, x86_64, 256 MB, 15 s)
 Function URL, auth type NONE (we do our own), CORS handled by the URL config.
 - `GET /` → `index.html` (embedded string), no auth.
 - All `/jobs*` routes require `Authorization: Bearer <token>`; mismatch → 401.
@@ -104,11 +104,11 @@ One runnable check per non-trivial unit, stdlib `unittest`, no frameworks:
 
 ## Cost estimate (eu-west-1)
 - Idle: ≈ $0 (a few GB of S3 for a week ≈ cents).
-- Per 2-minute 1080p clip: worker ≈ 5 min × 10 GB ≈ 3,000 GB-s ≈ $0.04–0.05; egress for one download ≈ $0.09/GB.
+- Measured: 22 s of 1080x1920 30 fps → 193 s × 10 GB ≈ 1,930 GB-s ≈ $0.03 (x86_64). ≈ $0.09 per minute of 1080p video; egress ≈ $0.09/GB per download.
 - 20 clips/month ≈ $1–2.
 
 ## Known ceilings (each marked `# ponytail:` in code)
-- **15 min per job** — roughly 2–3 min of 1080p or ~40 s of 4K per clip (to be measured on the first real run). Upgrade: same script in a Fargate Spot task started by EventBridge `RunTask`; nothing else changes.
+- **15 min per job** — measured ≈ 1.5 min of 1080p (or ~20 s of 4K) per clip on x86_64; detection is single-threaded so more vCPUs don't help. Upgrade: same script in a Fargate Spot task started by EventBridge `RunTask`; nothing else changes.
 - **State from S3 listing** — fine to a few hundred jobs within the 7-day window. Upgrade: DynamoDB table.
 - **Fixed vidstab parameters** — `smoothing=30`, `shakiness=8`, `optzoom=1`. Upgrade: a strength select in the UI passed as S3 object metadata (`x-amz-meta-smoothing`) via the presigned POST fields.
 - **Local Terraform state** — one laptop. Upgrade: S3 backend when a second machine or GitHub Actions deploy shows up.

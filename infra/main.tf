@@ -10,7 +10,7 @@ variable "profile" { default = "fok666" }
 variable "region" { default = "eu-west-1" }
 variable "app_token" { sensitive = true } # any long random string; the UI prompts for it
 variable "budget_email" { default = "" }  # empty disables the $10/month account-wide budget alarm
-variable "arch" { default = "arm64" }     # arm64 or x86_64; vidstab is single-threaded, so per-core speed matters more than price
+variable "arch" { default = "x86_64" }    # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
 
 provider "aws" {
   profile = var.profile

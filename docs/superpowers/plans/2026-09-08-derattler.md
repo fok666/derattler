@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - AWS profile `fok666`, account `511637446646`, region `eu-west-1`. GitHub repo `fok666/derattler`, private.
-- Lambda: python3.12, arm64. Worker 10240 MB / 900 s / 10 GB ephemeral / reserved concurrency 2 / async retries 0. Web 256 MB / 15 s.
+- Lambda: python3.12, x86_64 (arm64 measured 1.7x slower on vidstab's single-threaded detector). Worker 10240 MB / 900 s / 10 GB ephemeral / reserved concurrency 2 / async retries 0. Web 256 MB / 15 s.
 - Upload cap `2147483648` bytes via presigned-POST `content-length-range`. Presigned URLs expire in 3600 s.
 - S3 lifecycle: expire at 7 days, abort multipart at 1 day. CloudWatch log retention 14 days.
 - Auth: header `Authorization: Bearer <APP_TOKEN>` compared with `hmac.compare_digest`. `GET /` is the only unauthenticated route.
