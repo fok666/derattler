@@ -2,7 +2,9 @@ ARCH      ?= x86_64                # or arm64; must match infra var "arch"
 PLATFORM   = $(if $(filter x86_64,$(ARCH)),amd64,arm64)
 FFMPEG_URL = https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-$(if $(filter x86_64,$(ARCH)),amd64,arm64)-static.tar.xz
 PY_IMG     = public.ecr.aws/lambda/python:3.12
-.PHONY: build test deploy clean
+SINCE     ?= 1h
+GROUP     ?= /derattler/instance    # `cd infra && terraform output log_groups` lists the others
+.PHONY: build test deploy logs clean
 
 build: build/web.zip build/worker.zip
 
@@ -24,6 +26,9 @@ test: build/ffmpeg-$(ARCH)          # same runtime image and ffmpeg binary as pr
 
 deploy: build
 	cd infra && terraform init -input=false && terraform apply -var arch=$(ARCH)
+
+logs:                               # follow the spot-instance log: make logs [SINCE=10m] [GROUP=/aws/lambda/derattler-worker]
+	cd infra && eval "$$(terraform output -raw logs_command) $(GROUP) --since $(SINCE) --follow"
 
 clean:
 	rm -rf build
