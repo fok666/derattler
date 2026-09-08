@@ -157,7 +157,32 @@ resource "aws_iam_role_policy" "instance" {
     Statement = [
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.b.arn}/long/*", "${aws_s3_bucket.b.arn}/code/*"] },
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.b.arn}/out/*" },
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = "${aws_cloudwatch_log_group.instance.arn}:*" },
+      { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = aws_ssm_parameter.cwagent.arn },
     ]
+  })
+}
+
+# The instance's whole console output (cloud-init runs user-data with output to this file) becomes one log stream.
+resource "aws_cloudwatch_log_group" "instance" {
+  name              = "/${local.name}/instance"
+  retention_in_days = 14
+}
+
+resource "aws_ssm_parameter" "cwagent" {
+  name = "/${local.name}/cwagent-config"
+  type = "String"
+  value = jsonencode({
+    agent = { run_as_user = "root" } # the log file is root-owned
+    logs = {
+      force_flush_interval = 5
+      logs_collected = { files = { collect_list = [{
+        file_path       = "/var/log/cloud-init-output.log"
+        log_group_name  = aws_cloudwatch_log_group.instance.name
+        log_stream_name = "{instance_id}"
+        timezone        = "UTC"
+      }] } }
+    }
   })
 }
 
@@ -238,6 +263,8 @@ resource "aws_lambda_function" "worker" {
       INSTANCE_PROFILE_ARN = aws_iam_instance_profile.instance.arn
       SECURITY_GROUP_ID    = aws_security_group.instance.id
       CODE_KEY             = aws_s3_object.worker_code.key
+      CW_CONFIG_PARAM      = aws_ssm_parameter.cwagent.name
+      LOG_GROUP            = aws_cloudwatch_log_group.instance.name
     }
   }
   depends_on = [aws_cloudwatch_log_group.worker, aws_iam_role_policy_attachment.worker_logs]
@@ -275,4 +302,12 @@ resource "aws_budgets_budget" "b" {
 
 output "url" {
   value = aws_lambda_function_url.web.function_url
+}
+
+output "logs_command" { # used by `make logs`
+  value = "aws --profile ${var.profile} --region ${var.region} logs tail"
+}
+
+output "log_groups" { # spot instances first, then the two lambdas
+  value = [aws_cloudwatch_log_group.instance.name, aws_cloudwatch_log_group.worker.name, aws_cloudwatch_log_group.web.name]
 }
