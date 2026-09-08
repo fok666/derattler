@@ -1,6 +1,6 @@
 # derattler v2 — spot EC2 for long videos
 
-Date: 2026-09-08 · Status: draft, awaiting approval · Extends `2026-09-08-derattler-design.md`
+Date: 2026-09-08 · Status: approved, implemented, deployed · Extends `2026-09-08-derattler-design.md`
 
 ## Goal
 
