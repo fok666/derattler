@@ -1,0 +1,7 @@
+# ponytail: local terraform state, move to S3 backend when a second machine appears
+infra/.terraform/
+infra/*.tfstate*
+infra/*.tfvars
+build/
+.cachebro/
+__pycache__/
