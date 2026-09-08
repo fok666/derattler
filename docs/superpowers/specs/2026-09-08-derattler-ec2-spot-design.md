@@ -49,7 +49,7 @@ web Lambda GET /jobs: lists in/, long/, out/ → status + backend badge
 ## Cost
 
 - Idle: unchanged ≈ $0 (code/worker.zip ≈ 25 MB ≈ $0.0006/month).
-- Long job: boot ≈ 1 min + processing. Expect ~4–6× realtime for 1080p on a Genoa core → a 10-min clip ≈ 45–60 min ≈ $0.04–0.05 spot, plus ≈ $0.01 EBS and egress on download.
+- Long job, measured on the 22 s 1080x1920 clip: launch → terminated in 2.3 min (≈ 50 s boot, 70 s processing ≈ 3× realtime; Lambda x86_64 needed 193 s). A 10-min 1080p clip ≈ 35 min ≈ $0.03 spot, plus ≈ $0.01 EBS and egress on download.
 
 ## Known ceilings (ponytail)
 
