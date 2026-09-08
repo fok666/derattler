@@ -22,11 +22,11 @@ def stabilize(src, out, preview, deadline):
           "-f", "null", "-"], left())
     _run([FFMPEG, "-y", "-i", src,
           "-vf", f"vidstabtransform=input={trf}:smoothing={SMOOTHING}:optzoom=1:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4",
-          "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-movflags", "+faststart", out], left())
     _run([FFMPEG, "-y", "-t", "15", "-i", src, "-t", "15", "-i", out,
           "-filter_complex", "[0:v]scale=-2:480,setsar=1[a];[1:v]scale=-2:480,setsar=1[b];[a][b]hstack",
-          "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "24", "-pix_fmt", "yuv420p",
+          "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
           "-movflags", "+faststart", preview], left())
 
 

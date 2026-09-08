@@ -10,6 +10,7 @@ variable "profile" { default = "fok666" }
 variable "region" { default = "eu-west-1" }
 variable "app_token" { sensitive = true } # any long random string; the UI prompts for it
 variable "budget_email" { default = "" }  # empty disables the $10/month account-wide budget alarm
+variable "arch" { default = "arm64" }     # arm64 or x86_64; vidstab is single-threaded, so per-core speed matters more than price
 
 provider "aws" {
   profile = var.profile
@@ -132,7 +133,7 @@ resource "aws_lambda_function" "web" {
   source_code_hash = filebase64sha256("${path.module}/../build/web.zip")
   handler          = "handler.handler"
   runtime          = "python3.12"
-  architectures    = ["arm64"]
+  architectures    = [var.arch]
   memory_size      = 256
   timeout          = 15
   environment {
@@ -161,7 +162,7 @@ resource "aws_lambda_function" "worker" {
   source_code_hash               = filebase64sha256("${path.module}/../build/worker.zip")
   handler                        = "handler.handler"
   runtime                        = "python3.12"
-  architectures                  = ["arm64"]
+  architectures                  = [var.arch]
   memory_size                    = 10240 # 6 vCPU; ffmpeg scales with it
   timeout                        = 900   # ponytail: 15 min ceiling per clip, Fargate Spot when it bites
   reserved_concurrent_executions = 2
