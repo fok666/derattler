@@ -16,6 +16,18 @@ Open the printed `url`, paste the `app_token` when prompted, pick a video.
     make test            # unit tests inside the Lambda python:3.12 arm64 image (needs Docker)
     make deploy          # after any change
 
+## Logs
+
+    make logs                                          # follow the spot instance: /derattler/instance, one stream per instance id
+    make logs GROUP=/aws/lambda/derattler-worker       # which job went where, and the launched instance id
+    make logs SINCE=6h GROUP=/aws/lambda/derattler-web # upload/status requests
+
+Spot instances install the CloudWatch agent at boot and ship `/var/log/cloud-init-output.log`
+(everything user-data prints) to `/derattler/instance`. Each ffmpeg pass logs start and elapsed
+time, and ffmpeg's own progress line lands there every 30 s, so a slow job shows where it is
+instead of going quiet for an hour. Retention 14 days. If the agent fails to install the job
+still runs; the log then only exists on the instance.
+
 ## Limits (deliberate, see `# ponytail:` comments)
 
 - 15 min per clip (Lambda). Measured: a 22 s 1080x1920 30 fps clip takes ~190 s on x86_64 with 10 GB,
