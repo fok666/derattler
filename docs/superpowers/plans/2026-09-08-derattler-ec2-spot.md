@@ -317,7 +317,7 @@ resource "aws_s3_object" "worker_code" { # pulled by spot instances; same zip th
   bucket = aws_s3_bucket.b.id
   key    = "code/worker.zip"
   source = "${path.module}/../build/worker.zip"
-  etag   = filemd5("${path.module}/../build/worker.zip")
+  source_hash = filemd5("${path.module}/../build/worker.zip") # not etag: multipart uploads never match a plain md5
 }
 ```
 In `aws_s3_bucket_notification.b` add:

@@ -46,10 +46,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "b" {
 }
 
 resource "aws_s3_object" "worker_code" { # pulled by spot instances; same zip the Lambda runs
-  bucket = aws_s3_bucket.b.id
-  key    = "code/worker.zip"
-  source = "${path.module}/../build/worker.zip"
-  etag   = filemd5("${path.module}/../build/worker.zip")
+  bucket      = aws_s3_bucket.b.id
+  key         = "code/worker.zip"
+  source      = "${path.module}/../build/worker.zip"
+  source_hash = filemd5("${path.module}/../build/worker.zip") # not etag: multipart uploads never match a plain md5
 }
 
 resource "aws_s3_bucket_cors_configuration" "b" {
