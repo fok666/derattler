@@ -9,7 +9,9 @@ URL_TTL = 3600
 STALE_S = 16 * 60  # worker hard limit is 15 min; "processing" longer than this means the worker died
 JOB_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
-s3 = boto3.client("s3", config=Config(signature_version="s3v4"))  # v2 presigned POSTs hit the global endpoint and 307 on fresh buckets
+REGION = os.environ.get("AWS_REGION", "eu-west-1")
+# regional endpoint + SigV4: the global s3.amazonaws.com answers 307 for a fresh non-us-east-1 bucket, which breaks browser POSTs
+s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com", config=Config(signature_version="s3v4"))
 HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), encoding="utf-8").read()
 
 
