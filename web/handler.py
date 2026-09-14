@@ -59,12 +59,17 @@ def list_jobs():
     return result
 
 
-def create_job(filename, backend=None):
+def create_job(filename, backend=None, downscale=False):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
     prefix = "long" if backend == "ec2" else "in"  # long/ -> spot instance, in/ -> Lambda (see worker)
-    post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}",
-                                      Conditions=[["content-length-range", 0, MAX_BYTES]], ExpiresIn=URL_TTL)
+    fields = {}
+    conditions: list = [["content-length-range", 0, MAX_BYTES]]
+    if downscale:  # worker reads this object metadata and scales the stabilized output to 1080p
+        fields["x-amz-meta-downscale"] = "1080p"
+        conditions.append({"x-amz-meta-downscale": "1080p"})
+    post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}", Fields=fields,
+                                      Conditions=conditions, ExpiresIn=URL_TTL)
     return {"id": job_id, "backend": "ec2" if prefix == "long" else "lambda", **post}
 
 
@@ -91,7 +96,7 @@ def handler(event, context):
     if method == "POST" and path == "/jobs":
         raw = event.get("body") or "{}"
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
-        return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend")))
+        return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"), bool(body.get("downscale"))))
     m = re.fullmatch(r"/jobs/(\d{8}-\d{6}-[0-9a-f]{4})", path)
     if method == "DELETE" and m:
         delete_job(m.group(1))
