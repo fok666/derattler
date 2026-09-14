@@ -32,8 +32,9 @@ IN=in.${{K##*.}}
 log "downloading s3://$B/$K"
 aws s3 cp --no-progress "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp --no-progress err.txt s3://$B/$O/error.txt; exit 1; }}
 log "input $(du -h "$IN" | cut -f1) in $((SECONDS-T0)) s; ffmpeg progress follows every 30 s"
+DS=$(aws s3api head-object --bucket $B --key "$K" --query Metadata.downscale --output text 2>/dev/null)
 touch ffmpeg.log; (tail -F -n +1 ffmpeg.log 2>/dev/null | tr '\r' '\n') &
-FF_LOG=/tmp/ffmpeg.log timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 2> err.txt
+FF_LOG=/tmp/ffmpeg.log timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 "$DS" 2> err.txt
 rc=$?
 if [ $rc -eq 0 ]; then
   log "uploading results"
@@ -91,15 +92,16 @@ def _run(name, cmd, timeout):
             raise RuntimeError("\n".join(l for l in f.read().splitlines() if not l.startswith(("frame=", "size=")))[-4000:])
 
 
-def stabilize(src, out, preview, deadline):
+def stabilize(src, out, preview, deadline, downscale=False):
     """Two-pass vidstab: src -> H.264 `out`; plus a 15 s original|stabilized `preview`. Gives up at `deadline` (time.monotonic)."""
     trf = out + ".trf"
     left = lambda: max(1.0, deadline - time.monotonic())
     _run("pass 1/3 detect shake", [FFMPEG, "-y", "-i", src,
           "-vf", f"vidstabdetect=shakiness={SHAKINESS}:accuracy=15:result={trf}",
           "-f", "null", "-"], left())
+    scale = ",scale=-2:1080" if downscale else ""  # 4K uploads: shrink to 1080p when the UI checkbox asked for it
     _run("pass 2/3 stabilize + encode", [FFMPEG, "-y", "-i", src,
-          "-vf", f"vidstabtransform=input={trf}:smoothing={SMOOTHING}:optzoom=1:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4",
+          "-vf", f"vidstabtransform=input={trf}:smoothing={SMOOTHING}:optzoom=1:interpol=bicubic{scale},unsharp=5:5:0.8:3:3:0.4",
           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-movflags", "+faststart", out], left())
     _run("pass 3/3 preview", [FFMPEG, "-y", "-t", "15", "-i", src, "-t", "15", "-i", out,
@@ -131,7 +133,8 @@ def handler(event, context):
     deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 - MARGIN_S
     try:
         s3.download_file(bucket, key, src)
-        stabilize(src, out, prev, deadline)
+        downscale = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {}).get("downscale") == "1080p"
+        stabilize(src, out, prev, deadline, downscale=downscale)
         _log(f"job {job}: uploading results")
         for f in (out, prev):
             s3.upload_file(f, bucket, outp + os.path.basename(f), ExtraArgs={"ContentType": "video/mp4"})
@@ -146,9 +149,10 @@ def handler(event, context):
         shutil.rmtree(work, ignore_errors=True)
 
 
-if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS -> only the failure reason on stderr
+if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS [DOWNSCALE] -> only the failure reason on stderr
     import sys
     try:
-        stabilize(sys.argv[1], sys.argv[2], sys.argv[3], time.monotonic() + float(sys.argv[4]))
+        downscale = len(sys.argv) > 5 and sys.argv[5] == "1080p"
+        stabilize(sys.argv[1], sys.argv[2], sys.argv[3], time.monotonic() + float(sys.argv[4]), downscale=downscale)
     except Exception as e:
         sys.exit(str(e) or repr(e))
