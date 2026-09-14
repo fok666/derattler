@@ -26,6 +26,7 @@
 <div class="card row">
   <input type="file" id="file" accept="video/*">
   <label><input type="checkbox" id="long"> long video (spot EC2)</label>
+  <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
   <button id="up">Stabilize</button>
   <span id="msg"></span>
   <a href="#" id="forget" class="right muted">forget token</a>
@@ -61,8 +62,13 @@ $('#file').onchange = () => {
     URL.revokeObjectURL(url);
   };
   v.preload = 'metadata';
-  v.onloadedmetadata = () => decide(v.duration * v.videoWidth * v.videoHeight / 1e6, `${Math.round(v.duration)} s @ ${v.videoWidth}x${v.videoHeight}`);
-  v.onerror = () => decide(null, 'could not read metadata');
+  v.onloadedmetadata = () => {
+    const is4k = v.videoWidth >= 3840 || v.videoHeight >= 2160;
+    $('#dsWrap').hidden = !is4k;
+    $('#downscale').checked = is4k;
+    decide(v.duration * v.videoWidth * v.videoHeight / 1e6, `${Math.round(v.duration)} s @ ${v.videoWidth}x${v.videoHeight}`);
+  };
+  v.onerror = () => { $('#dsWrap').hidden = true; decide(null, 'could not read metadata'); };
   v.src = url;
 };
 
@@ -71,7 +77,8 @@ $('#up').onclick = async () => {
   if (!f) return;
   $('#msg').textContent = '';
   try {
-    const job = await api('POST', '/jobs', {filename: f.name, backend: $('#long').checked ? 'ec2' : 'lambda'});
+    const job = await api('POST', '/jobs', {filename: f.name, backend: $('#long').checked ? 'ec2' : 'lambda',
+                                             downscale: !$('#dsWrap').hidden && $('#downscale').checked});
     const fd = new FormData();
     for (const [k, v] of Object.entries(job.fields)) fd.append(k, v);
     fd.append('file', f);                       // S3 requires the file field last
