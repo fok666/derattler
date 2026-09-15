@@ -1,4 +1,4 @@
-# derattler
+# video derattler
 
 Personal video de-shaker on AWS. Upload a clip, get a stabilized MP4 and a
 side-by-side preview back. ffmpeg `vidstab` in a Lambda, one page of HTML,
