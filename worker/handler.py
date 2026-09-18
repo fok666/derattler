@@ -1,11 +1,53 @@
 """S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
-import os, shutil, subprocess, time, urllib.parse
+import json, os, shutil, subprocess, time, urllib.parse
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg"))
-# ponytail: fixed strength; pass smoothing via x-amz-meta-smoothing on the upload when a knob is wanted
-SHAKINESS, SMOOTHING = 8, 30
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 FF_LOG = os.environ.get("FF_LOG", "/tmp/ffmpeg.log")  # EC2 tails this into the instance log
+
+DEFAULT_VIDSTAB = {
+    "shakiness": 8,
+    "accuracy": 15,
+    "stepsize": 6,
+    "optzoom": 1,
+    "zoomspeed": 0.25,
+    "smoothing": 30,
+    "maxshift": -1,
+    "maxangle": -1.0,
+    "crop": 0,
+    "tripod": 0,
+    "interpol": "bicubic",
+}
+
+
+def build_vidstab_filters(trf, params=None, downscale=False):
+    p = dict(DEFAULT_VIDSTAB)
+    if params:
+        p.update(params)
+    if p.get("tripod") == 1:
+        p["smoothing"] = 0
+
+    det = f"vidstabdetect=shakiness={p['shakiness']}:accuracy={p['accuracy']}:stepsize={p['stepsize']}:tripod={p['tripod']}:result={trf}"
+
+    trf_parts = [
+        f"input={trf}",
+        f"smoothing={p['smoothing']}",
+        f"optzoom={p['optzoom']}",
+    ]
+    if p["optzoom"] == 2:
+        trf_parts.append(f"zoomspeed={p['zoomspeed']}")
+    if p["maxshift"] >= 0:
+        trf_parts.append(f"maxshift={p['maxshift']}")
+    if p["maxangle"] >= 0:
+        trf_parts.append(f"maxangle={p['maxangle']}")
+    trf_parts.append(f"crop={p['crop']}")
+    if p.get("tripod") == 1:
+        trf_parts.append("tripod=1")
+    trf_parts.append(f"interpol={p['interpol']}")
+
+    scale = ",scale=-2:1080" if downscale else ""
+    trf_filter = f"vidstabtransform={':'.join(trf_parts)}{scale},unsharp=5:5:0.8:3:3:0.4"
+    return det, trf_filter
 
 
 def _log(msg):
@@ -33,8 +75,9 @@ log "downloading s3://$B/$K"
 aws s3 cp --no-progress "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp --no-progress err.txt s3://$B/$O/error.txt; exit 1; }}
 log "input $(du -h "$IN" | cut -f1) in $((SECONDS-T0)) s; ffmpeg progress follows every 30 s"
 DS=$(aws s3api head-object --bucket $B --key "$K" --query Metadata.downscale --output text 2>/dev/null)
+VS=$(aws s3api head-object --bucket $B --key "$K" --query Metadata.vidstab --output text 2>/dev/null)
 touch ffmpeg.log; (tail -F -n +1 ffmpeg.log 2>/dev/null | tr '\r' '\n') &
-FF_LOG=/tmp/ffmpeg.log timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 "$DS" 2> err.txt
+FF_LOG=/tmp/ffmpeg.log timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 "$DS" "$VS" 2> err.txt
 rc=$?
 if [ $rc -eq 0 ]; then
   log "uploading results"
@@ -92,16 +135,16 @@ def _run(name, cmd, timeout):
             raise RuntimeError("\n".join(l for l in f.read().splitlines() if not l.startswith(("frame=", "size=")))[-4000:])
 
 
-def stabilize(src, out, preview, deadline, downscale=False):
+def stabilize(src, out, preview, deadline, downscale=False, vidstab=None):
     """Two-pass vidstab: src -> H.264 `out`; plus a 15 s original|stabilized `preview`. Gives up at `deadline` (time.monotonic)."""
     trf = out + ".trf"
     left = lambda: max(1.0, deadline - time.monotonic())
+    det_filter, trf_filter = build_vidstab_filters(trf, vidstab, downscale=downscale)
     _run("pass 1/3 detect shake", [FFMPEG, "-y", "-i", src,
-          "-vf", f"vidstabdetect=shakiness={SHAKINESS}:accuracy=15:result={trf}",
+          "-vf", det_filter,
           "-f", "null", "-"], left())
-    scale = ",scale=-2:1080" if downscale else ""  # 4K uploads: shrink to 1080p when the UI checkbox asked for it
     _run("pass 2/3 stabilize + encode", [FFMPEG, "-y", "-i", src,
-          "-vf", f"vidstabtransform=input={trf}:smoothing={SMOOTHING}:optzoom=1:interpol=bicubic{scale},unsharp=5:5:0.8:3:3:0.4",
+          "-vf", trf_filter,
           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
           "-c:a", "aac", "-movflags", "+faststart", out], left())
     _run("pass 3/3 preview", [FFMPEG, "-y", "-t", "15", "-i", src, "-t", "15", "-i", out,
@@ -133,8 +176,15 @@ def handler(event, context):
     deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 - MARGIN_S
     try:
         s3.download_file(bucket, key, src)
-        downscale = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {}).get("downscale") == "1080p"
-        stabilize(src, out, prev, deadline, downscale=downscale)
+        meta = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {})
+        downscale = meta.get("downscale") == "1080p"
+        vidstab = None
+        if "vidstab" in meta:
+            try:
+                vidstab = json.loads(meta["vidstab"])
+            except Exception as e:
+                _log(f"job {job}: bad vidstab metadata: {e}")
+        stabilize(src, out, prev, deadline, downscale=downscale, vidstab=vidstab)
         _log(f"job {job}: uploading results")
         for f in (out, prev):
             s3.upload_file(f, bucket, outp + os.path.basename(f), ExtraArgs={"ContentType": "video/mp4"})
@@ -149,10 +199,17 @@ def handler(event, context):
         shutil.rmtree(work, ignore_errors=True)
 
 
-if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS [DOWNSCALE] -> only the failure reason on stderr
+if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS [DOWNSCALE] [VIDSTAB_JSON] -> only the failure reason on stderr
     import sys
     try:
         downscale = len(sys.argv) > 5 and sys.argv[5] == "1080p"
-        stabilize(sys.argv[1], sys.argv[2], sys.argv[3], time.monotonic() + float(sys.argv[4]), downscale=downscale)
+        vidstab = None
+        if len(sys.argv) > 6 and sys.argv[6] and sys.argv[6] != "None":
+            try:
+                vidstab = json.loads(sys.argv[6])
+            except Exception as e:
+                _log(f"warning: failed to parse vidstab json: {e}")
+        stabilize(sys.argv[1], sys.argv[2], sys.argv[3], time.monotonic() + float(sys.argv[4]),
+                  downscale=downscale, vidstab=vidstab)
     except Exception as e:
         sys.exit(str(e) or repr(e))
