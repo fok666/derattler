@@ -19,18 +19,114 @@
   button:hover,a.btn:hover{background:#f0f0f0}#up{background:#222;color:#fff;border-color:#222}
   .right{margin-left:auto}a.muted{color:#999;font-size:.85em}
   small{color:#888}
+
+  .presets-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.9rem;padding-top:.8rem;border-top:1px solid #f0f0ee}
+  .preset-label{font-size:.9em;font-weight:600;color:#555}
+  .preset-btn{font-size:.85em;padding:.25em .75em;border-radius:1em}
+  .preset-btn.active{background:#222;color:#fff;border-color:#222}
+  .adv-settings{margin-top:.8rem;background:#fafaf8;border:1px solid #e6e6e2;border-radius:6px;padding:.6rem .8rem}
+  .adv-settings summary{cursor:pointer;font-weight:600;font-size:.9em;color:#444;user-select:none}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin-top:.8rem}
+  .control-group{border:1px solid #e2e2df;border-radius:6px;background:#fff;padding:.6rem .8rem;margin:0}
+  .control-group legend{font-weight:600;font-size:.85em;color:#444;padding:0 .3em}
+  .field{display:flex;justify-content:space-between;align-items:center;font-size:.85em;margin-top:.4rem}
+  .field:first-of-type{margin-top:0}
+  .slider-row{display:flex;align-items:center;gap:.4rem;margin-bottom:.3rem}
+  .slider-row input[type="range"]{flex:1;margin:0}
+  .val-badge{font-size:.8em;background:#eee;border-radius:4px;padding:.1em .4em;min-width:2.2em;text-align:center;font-variant-numeric:tabular-nums}
+  select,input[type="number"]{font:inherit;padding:.2em .4em;border:1px solid #ccc;border-radius:4px;background:#fff;font-size:.85em}
+  input[type="number"]{width:65px}
+  input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
 <h1>derattler <small>video de-shaker</small></h1>
-<div class="card row">
-  <input type="file" id="file" accept="video/*">
-  <label><input type="checkbox" id="long"> long video (spot EC2)</label>
-  <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
-  <button id="up">Stabilize</button>
-  <span id="msg"></span>
-  <a href="#" id="forget" class="right muted">forget token</a>
-  <progress id="prog" value="0" max="100" hidden></progress>
+<div class="card">
+  <div class="row">
+    <input type="file" id="file" accept="video/*">
+    <label><input type="checkbox" id="long"> long video (spot EC2)</label>
+    <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
+    <button id="up">Stabilize</button>
+    <span id="msg"></span>
+    <a href="#" id="forget" class="right muted">forget token</a>
+    <progress id="prog" value="0" max="100" hidden></progress>
+  </div>
+
+  <div class="presets-row">
+    <span class="preset-label">Preset:</span>
+    <button type="button" class="preset-btn active" data-preset="handheld">Handheld (Default)</button>
+    <button type="button" class="preset-btn" data-preset="mild">Mild Shake</button>
+    <button type="button" class="preset-btn" data-preset="action">Heavy Action</button>
+    <button type="button" class="preset-btn" data-preset="tripod">Virtual Tripod</button>
+    <button type="button" class="preset-btn" data-preset="custom" disabled>Custom</button>
+  </div>
+
+  <details id="advDetails" class="adv-settings">
+    <summary>Advanced Vidstab Settings</summary>
+    <div class="grid">
+      <fieldset class="control-group">
+        <legend>Video Shakiness</legend>
+        <label class="field" for="shakiness"><span>Shakiness (1-10)</span><span class="val-badge" id="shakinessVal">8</span></label>
+        <div class="slider-row">
+          <input type="range" id="shakiness" min="1" max="10" value="8" step="1">
+        </div>
+        <label class="field" for="accuracy"><span>Accuracy (1-15)</span><span class="val-badge" id="accuracyVal">15</span></label>
+        <div class="slider-row">
+          <input type="range" id="accuracy" min="1" max="15" value="15" step="1">
+        </div>
+        <label class="field" for="stepsize"><span>Search Step Size</span>
+          <input type="number" id="stepsize" min="1" max="32" value="6">
+        </label>
+      </fieldset>
+
+      <fieldset class="control-group">
+        <legend>Zoom Settings</legend>
+        <label class="field" for="optzoom"><span>Zoom Mode</span></label>
+        <select id="optzoom" style="width:100%;margin-top:.2rem">
+          <option value="1" selected>Optimal Static Zoom</option>
+          <option value="2">Adaptive Dynamic Zoom</option>
+          <option value="0">Disabled (no zoom)</option>
+        </select>
+        <label class="field" for="zoomspeed" style="margin-top:.5rem"><span>Zoom Speed</span><span class="val-badge" id="zoomspeedVal">0.25</span></label>
+        <div class="slider-row" id="zoomspeedRow">
+          <input type="range" id="zoomspeed" min="0.01" max="1.0" value="0.25" step="0.01" disabled>
+        </div>
+      </fieldset>
+
+      <fieldset class="control-group">
+        <legend>Motion Tolerance</legend>
+        <label class="field" for="smoothing"><span>Smoothing Frames</span><span class="val-badge" id="smoothingVal">30</span></label>
+        <div class="slider-row">
+          <input type="range" id="smoothing" min="0" max="100" value="30" step="1">
+        </div>
+        <label class="field" for="maxshift"><span>Max Shift (px)</span>
+          <input type="number" id="maxshift" min="-1" max="1000" value="-1" title="-1 for unlimited">
+        </label>
+        <label class="field" for="maxangle"><span>Max Angle (rad)</span>
+          <input type="number" id="maxangle" min="-1" max="3.14" step="0.05" value="-1" title="-1 for unlimited">
+        </label>
+      </fieldset>
+
+      <fieldset class="control-group">
+        <legend>Output Settings</legend>
+        <label class="field" for="crop"><span>Border Handling</span></label>
+        <select id="crop" style="width:100%;margin-top:.2rem">
+          <option value="0" selected>Crop to frame (no black borders)</option>
+          <option value="1">Show black borders</option>
+        </select>
+        <label class="field" for="interpol" style="margin-top:.5rem"><span>Interpolation</span></label>
+        <select id="interpol" style="width:100%;margin-top:.2rem">
+          <option value="bicubic" selected>Bicubic (high quality)</option>
+          <option value="bilinear">Bilinear</option>
+          <option value="linear">Linear</option>
+          <option value="no">No interpolation</option>
+        </select>
+        <label class="field" style="margin-top:.6rem;justify-content:flex-start;gap:.5rem">
+          <input type="checkbox" id="tripod"> Virtual Tripod Lock
+        </label>
+      </fieldset>
+    </div>
+  </details>
 </div>
 <div id="jobs"></div>
 <script>
@@ -43,7 +139,11 @@ async function api(method, path, body) {
   const r = await fetch(path, {method, headers: {authorization: 'Bearer ' + tok(), 'content-type': 'application/json'},
                                body: body && JSON.stringify(body)});
   if (r.status === 401) { localStorage.removeItem('token'); token = ''; throw new Error('wrong token, reload to retry'); }
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) {
+    let errText = await r.text();
+    try { const parsed = JSON.parse(errText); if (parsed.error) errText = parsed.error; } catch(_) {}
+    throw new Error(errText);
+  }
   return r.status === 204 ? null : r.json();
 }
 
@@ -72,13 +172,100 @@ $('#file').onchange = () => {
   v.src = url;
 };
 
+const PRESETS = {
+  handheld: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
+  mild:     { shakiness: 4, accuracy: 10, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 15, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
+  action:   { shakiness: 10, accuracy: 15, stepsize: 6, optzoom: 2, zoomspeed: 0.25, smoothing: 45, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
+  tripod:   { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 0,  maxshift: -1, maxangle: -1.0, crop: 0, tripod: 1, interpol: "bicubic" }
+};
+
+function setActivePreset(name) {
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.preset === name);
+  });
+}
+
+function updateReadouts() {
+  $('#shakinessVal').textContent = $('#shakiness').value;
+  $('#accuracyVal').textContent = $('#accuracy').value;
+  $('#zoomspeedVal').textContent = parseFloat($('#zoomspeed').value).toFixed(2);
+  $('#smoothingVal').textContent = $('#smoothing').value;
+
+  const isAdaptive = $('#optzoom').value === '2';
+  $('#zoomspeed').disabled = !isAdaptive;
+  $('#zoomspeedRow').style.opacity = isAdaptive ? '1' : '0.5';
+
+  const isTripod = $('#tripod').checked;
+  $('#smoothing').disabled = isTripod;
+  if (isTripod) {
+    $('#smoothing').value = 0;
+    $('#smoothingVal').textContent = '0';
+  }
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  $('#shakiness').value = p.shakiness;
+  $('#accuracy').value = p.accuracy;
+  $('#stepsize').value = p.stepsize;
+  $('#optzoom').value = p.optzoom;
+  $('#zoomspeed').value = p.zoomspeed;
+  $('#smoothing').value = p.smoothing;
+  $('#maxshift').value = p.maxshift;
+  $('#maxangle').value = p.maxangle;
+  $('#crop').value = p.crop;
+  $('#interpol').value = p.interpol;
+  $('#tripod').checked = p.tripod === 1;
+
+  updateReadouts();
+  setActivePreset(name);
+}
+
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  if (btn.dataset.preset === 'custom') return;
+  btn.onclick = () => applyPreset(btn.dataset.preset);
+});
+
+const advInputs = ['#shakiness', '#accuracy', '#stepsize', '#optzoom', '#zoomspeed', '#smoothing', '#maxshift', '#maxangle', '#crop', '#interpol', '#tripod'];
+advInputs.forEach(sel => {
+  $(sel).oninput = () => {
+    setActivePreset('custom');
+    updateReadouts();
+  };
+  $(sel).onchange = () => {
+    setActivePreset('custom');
+    updateReadouts();
+  };
+});
+
+function getVidstabParams() {
+  return {
+    shakiness: parseInt($('#shakiness').value, 10),
+    accuracy: parseInt($('#accuracy').value, 10),
+    stepsize: parseInt($('#stepsize').value, 10),
+    optzoom: parseInt($('#optzoom').value, 10),
+    zoomspeed: parseFloat($('#zoomspeed').value),
+    smoothing: $('#tripod').checked ? 0 : parseInt($('#smoothing').value, 10),
+    maxshift: parseInt($('#maxshift').value, 10),
+    maxangle: parseFloat($('#maxangle').value),
+    crop: parseInt($('#crop').value, 10),
+    tripod: $('#tripod').checked ? 1 : 0,
+    interpol: $('#interpol').value
+  };
+}
+
 $('#up').onclick = async () => {
   const f = $('#file').files[0];
   if (!f) return;
   $('#msg').textContent = '';
   try {
-    const job = await api('POST', '/jobs', {filename: f.name, backend: $('#long').checked ? 'ec2' : 'lambda',
-                                             downscale: !$('#dsWrap').hidden && $('#downscale').checked});
+    const job = await api('POST', '/jobs', {
+      filename: f.name,
+      backend: $('#long').checked ? 'ec2' : 'lambda',
+      downscale: !$('#dsWrap').hidden && $('#downscale').checked,
+      vidstab: getVidstabParams()
+    });
     const fd = new FormData();
     for (const [k, v] of Object.entries(job.fields)) fd.append(k, v);
     fd.append('file', f);                       // S3 requires the file field last
@@ -115,6 +302,7 @@ async function refresh() {
   if (jobs.some(j => j.status === 'queued' || j.status === 'processing')) setTimeout(refresh, 5000);
 }
 refresh();
+updateReadouts();
 </script>
 </body>
 </html>

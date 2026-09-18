@@ -25,6 +25,39 @@ class StabilizeTest(unittest.TestCase):
 
 
 
+class VidstabFilterTest(unittest.TestCase):
+    def test_default_filter_strings(self):
+        from handler import build_vidstab_filters, DEFAULT_VIDSTAB
+        det, trf = build_vidstab_filters("t.trf", DEFAULT_VIDSTAB, downscale=False)
+        self.assertEqual(det, "vidstabdetect=shakiness=8:accuracy=15:stepsize=6:tripod=0:result=t.trf")
+        self.assertEqual(trf, "vidstabtransform=input=t.trf:smoothing=30:optzoom=1:crop=0:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4")
+
+    def test_custom_filters_adaptive_zoom_and_limits(self):
+        from handler import build_vidstab_filters
+        params = {
+            "shakiness": 5, "accuracy": 10, "stepsize": 8,
+            "optzoom": 2, "zoomspeed": 0.15, "smoothing": 20,
+            "maxshift": 50, "maxangle": 0.5, "crop": 1,
+            "tripod": 0, "interpol": "bilinear"
+        }
+        det, trf = build_vidstab_filters("t.trf", params, downscale=True)
+        self.assertEqual(det, "vidstabdetect=shakiness=5:accuracy=10:stepsize=8:tripod=0:result=t.trf")
+        self.assertIn(":zoomspeed=0.15", trf)
+        self.assertIn(":maxshift=50", trf)
+        self.assertIn(":maxangle=0.5", trf)
+        self.assertIn(":crop=1", trf)
+        self.assertIn(":interpol=bilinear", trf)
+        self.assertIn(",scale=-2:1080,unsharp=", trf)
+
+    def test_tripod_mode_filter(self):
+        from handler import build_vidstab_filters
+        params = {"tripod": 1, "smoothing": 30}  # smoothing should be forced to 0
+        det, trf = build_vidstab_filters("t.trf", params, downscale=False)
+        self.assertIn(":tripod=1:", det)
+        self.assertIn(":smoothing=0:", trf)
+        self.assertIn(":tripod=1:", trf)
+
+
 class UserDataTest(unittest.TestCase):
     def test_user_data_renders_job_and_guards(self):
         import handler
@@ -33,7 +66,8 @@ class UserDataTest(unittest.TestCase):
         self.assertTrue(ud.startswith("#!/bin/bash"))
         for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
                        "timeout 6h", "shutdown -h now", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
-                       "python3 handler.py ", "ssm:/derattler/cwagent-config", "tr '\\r' '\\n'"):
+                       "python3 handler.py ", "ssm:/derattler/cwagent-config", "tr '\\r' '\\n'",
+                       "Metadata.vidstab", '"$VS"'):
             self.assertIn(needle, ud)
         for line in ud.splitlines():  # progress bars flooded the console log; only the silenced heartbeat may skip the flag
             if "aws s3 cp" in line and ">/dev/null" not in line:
