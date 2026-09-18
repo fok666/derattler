@@ -59,7 +59,62 @@ def list_jobs():
     return result
 
 
-def create_job(filename, backend=None, downscale=False):
+DEFAULT_VIDSTAB = {
+    "shakiness": 8,
+    "accuracy": 15,
+    "stepsize": 6,
+    "optzoom": 1,
+    "zoomspeed": 0.25,
+    "smoothing": 30,
+    "maxshift": -1,
+    "maxangle": -1.0,
+    "crop": 0,
+    "tripod": 0,
+    "interpol": "bicubic",
+}
+
+
+def validate_vidstab(raw):
+    if raw is None:
+        return dict(DEFAULT_VIDSTAB)
+    if not isinstance(raw, dict):
+        raise ValueError("vidstab parameters must be an object")
+
+    res = dict(DEFAULT_VIDSTAB)
+    for k, v in raw.items():
+        if k not in DEFAULT_VIDSTAB:
+            raise ValueError(f"unknown vidstab parameter: {k}")
+        res[k] = v
+
+    if not isinstance(res["shakiness"], int) or isinstance(res["shakiness"], bool) or not (1 <= res["shakiness"] <= 10):
+        raise ValueError("shakiness must be an integer between 1 and 10")
+    if not isinstance(res["accuracy"], int) or isinstance(res["accuracy"], bool) or not (1 <= res["accuracy"] <= 15):
+        raise ValueError("accuracy must be an integer between 1 and 15")
+    if not isinstance(res["stepsize"], int) or isinstance(res["stepsize"], bool) or not (1 <= res["stepsize"] <= 32):
+        raise ValueError("stepsize must be an integer between 1 and 32")
+    if not isinstance(res["optzoom"], int) or isinstance(res["optzoom"], bool) or res["optzoom"] not in (0, 1, 2):
+        raise ValueError("optzoom must be 0, 1, or 2")
+    if not isinstance(res["zoomspeed"], (int, float)) or isinstance(res["zoomspeed"], bool) or not (0.01 <= float(res["zoomspeed"]) <= 1.0):
+        raise ValueError("zoomspeed must be a number between 0.01 and 1.0")
+    res["zoomspeed"] = float(res["zoomspeed"])
+    if not isinstance(res["smoothing"], int) or isinstance(res["smoothing"], bool) or not (0 <= res["smoothing"] <= 100):
+        raise ValueError("smoothing must be an integer between 0 and 100")
+    if not isinstance(res["maxshift"], int) or isinstance(res["maxshift"], bool) or not (-1 <= res["maxshift"] <= 1000):
+        raise ValueError("maxshift must be an integer between -1 and 1000")
+    if not isinstance(res["maxangle"], (int, float)) or isinstance(res["maxangle"], bool) or not (-1.0 <= float(res["maxangle"]) <= 3.14):
+        raise ValueError("maxangle must be a number between -1.0 and 3.14")
+    res["maxangle"] = float(res["maxangle"])
+    if not isinstance(res["crop"], int) or isinstance(res["crop"], bool) or res["crop"] not in (0, 1):
+        raise ValueError("crop must be 0 or 1")
+    if not isinstance(res["tripod"], int) or isinstance(res["tripod"], bool) or res["tripod"] not in (0, 1):
+        raise ValueError("tripod must be 0 or 1")
+    if res["interpol"] not in ("bicubic", "bilinear", "linear", "no"):
+        raise ValueError("interpol must be 'bicubic', 'bilinear', 'linear', or 'no'")
+
+    return res
+
+
+def create_job(filename, backend=None, downscale=False, vidstab=None):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
     prefix = "long" if backend == "ec2" else "in"  # long/ -> spot instance, in/ -> Lambda (see worker)
@@ -68,6 +123,10 @@ def create_job(filename, backend=None, downscale=False):
     if downscale:  # worker reads this object metadata and scales the stabilized output to 1080p
         fields["x-amz-meta-downscale"] = "1080p"
         conditions.append({"x-amz-meta-downscale": "1080p"})
+    validated_vs = validate_vidstab(vidstab)
+    vs_json = json.dumps(validated_vs, separators=(',', ':'))
+    fields["x-amz-meta-vidstab"] = vs_json
+    conditions.append({"x-amz-meta-vidstab": vs_json})
     post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}", Fields=fields,
                                       Conditions=conditions, ExpiresIn=URL_TTL)
     return {"id": job_id, "backend": "ec2" if prefix == "long" else "lambda", **post}
@@ -96,7 +155,11 @@ def handler(event, context):
     if method == "POST" and path == "/jobs":
         raw = event.get("body") or "{}"
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
-        return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"), bool(body.get("downscale"))))
+        try:
+            return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"),
+                                         bool(body.get("downscale")), body.get("vidstab")))
+        except ValueError as e:
+            return _resp(400, {"error": str(e)})
     m = re.fullmatch(r"/jobs/(\d{8}-\d{6}-[0-9a-f]{4})", path)
     if method == "DELETE" and m:
         delete_job(m.group(1))
