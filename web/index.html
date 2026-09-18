@@ -284,23 +284,157 @@ $('#up').onclick = async () => {
   finally { $('#prog').hidden = true; }
 };
 
+function createCard(j) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.dataset.id = j.id;
+
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.innerHTML = `<b>${esc(j.name)}</b>` +
+    `<span class="badge status-badge ${esc(j.status)}">${esc(j.status)}</span>` +
+    `<span class="badge">${esc(j.backend)}</span>` +
+    `<span class="id">${esc(j.id)}</span>` +
+    (j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : '') +
+    `<button class="right" data-del="${esc(j.id)}">Delete</button>`;
+  card.appendChild(row);
+
+  if (j.preview_url) {
+    const video = document.createElement('video');
+    video.src = j.preview_url;
+    video.controls = true;
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.onplay = () => video.removeAttribute('autoplay');
+    card.appendChild(video);
+
+    const small = document.createElement('small');
+    small.textContent = 'left: original · right: stabilized · first 15 s';
+    card.appendChild(small);
+  }
+
+  if (j.error) {
+    const pre = document.createElement('pre');
+    pre.textContent = j.error;
+    card.appendChild(pre);
+  }
+
+  return card;
+}
+
+function updateCard(card, j) {
+  const statusBadge = card.querySelector('.status-badge');
+  if (statusBadge && (statusBadge.textContent !== j.status || !statusBadge.classList.contains(j.status))) {
+    statusBadge.className = `badge status-badge ${esc(j.status)}`;
+    statusBadge.textContent = j.status;
+  }
+
+  let downloadBtn = card.querySelector('a.btn');
+  if (j.download_url) {
+    if (!downloadBtn) {
+      downloadBtn = document.createElement('a');
+      downloadBtn.className = 'btn';
+      downloadBtn.textContent = 'Download';
+      const delBtn = card.querySelector('[data-del]');
+      if (delBtn) delBtn.before(downloadBtn);
+      else card.querySelector('.row').appendChild(downloadBtn);
+    }
+    if (downloadBtn.getAttribute('href') !== j.download_url) {
+      downloadBtn.href = j.download_url;
+    }
+  } else if (downloadBtn) {
+    downloadBtn.remove();
+  }
+
+  if (j.preview_url && !card.querySelector('video')) {
+    const video = document.createElement('video');
+    video.src = j.preview_url;
+    video.controls = true;
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.onplay = () => video.removeAttribute('autoplay');
+
+    const small = document.createElement('small');
+    small.textContent = 'left: original · right: stabilized · first 15 s';
+
+    const err = card.querySelector('pre');
+    if (err) {
+      card.insertBefore(video, err);
+      card.insertBefore(small, err);
+    } else {
+      card.appendChild(video);
+      card.appendChild(small);
+    }
+  }
+
+  let pre = card.querySelector('pre');
+  if (j.error) {
+    if (!pre) {
+      pre = document.createElement('pre');
+      card.appendChild(pre);
+    }
+    if (pre.textContent !== j.error) {
+      pre.textContent = j.error;
+    }
+  } else if (pre) {
+    pre.remove();
+  }
+}
+
+let pollTimeout = null;
+
 async function refresh() {
+  if (pollTimeout) { clearTimeout(pollTimeout); pollTimeout = null; }
   let jobs;
   try { jobs = await api('GET', '/jobs'); }
   catch (e) { $('#jobs').innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
-  $('#jobs').innerHTML = jobs.map(j => `
-    <div class="card">
-      <div class="row"><b>${esc(j.name)}</b><span class="badge ${j.status}">${j.status}</span><span class="badge">${j.backend}</span><span class="id">${j.id}</span>
-        ${j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : ''}
-        <button class="right" data-del="${j.id}">Delete</button></div>
-      ${j.preview_url ? `<video src="${esc(j.preview_url)}" controls muted loop autoplay playsinline></video><small>left: original · right: stabilized · first 15 s</small>` : ''}
-      ${j.error ? `<pre>${esc(j.error)}</pre>` : ''}
-    </div>`).join('') || '<div class="card"><small>No jobs yet. Pick a shaky video above.</small></div>';
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    if (confirm('Delete ' + b.dataset.del + '?')) { await api('DELETE', '/jobs/' + b.dataset.del); refresh(); }
+
+  const container = $('#jobs');
+  if (!jobs || jobs.length === 0) {
+    container.innerHTML = '<div class="card"><small>No jobs yet. Pick a shaky video above.</small></div>';
+    return;
+  }
+
+  container.querySelectorAll('.card:not([data-id])').forEach(el => el.remove());
+
+  const existingCards = new Map();
+  container.querySelectorAll('.card[data-id]').forEach(card => {
+    existingCards.set(card.dataset.id, card);
   });
-  if (jobs.some(j => j.status === 'queued' || j.status === 'processing')) setTimeout(refresh, 5000);
+
+  jobs.forEach((j, i) => {
+    let card = existingCards.get(j.id);
+    if (!card) {
+      card = createCard(j);
+    } else {
+      updateCard(card, j);
+      existingCards.delete(j.id);
+    }
+
+    const currentChild = container.children[i];
+    if (currentChild !== card) {
+      container.insertBefore(card, currentChild || null);
+    }
+  });
+
+  existingCards.forEach(card => card.remove());
+
+  if (jobs.some(j => j.status === 'queued' || j.status === 'processing')) {
+    pollTimeout = setTimeout(refresh, 5000);
+  }
 }
+
+$('#jobs').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-del]');
+  if (!btn) return;
+  const id = btn.dataset.del;
+  if (confirm('Delete ' + id + '?')) {
+    await api('DELETE', '/jobs/' + id);
+    refresh();
+  }
+});
 refresh();
 updateReadouts();
 </script>
