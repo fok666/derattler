@@ -39,7 +39,7 @@ still runs; the log then only exists on the instance.
   pre-ticks "long video" from the file's duration × resolution; toggle it if the guess is wrong. Hard cap 6 h per job; the
   instance terminates itself. If spot is reclaimed the job shows "failed" after 16 min of silence: tick the box and upload again.
 - 2 GB per upload. Files vanish after 7 days.
-- Fixed strength (`smoothing=30`). Upgrade: pass `x-amz-meta-smoothing` on upload.
+- Configurable vidstab parameters: presets (Handheld, Mild Shake, Heavy Action, Virtual Tripod) and advanced tuning (shakiness, accuracy, zoom mode & speed, smoothing, max shift/angle, border crop, interpolation) passed via validated `x-amz-meta-vidstab` metadata on upload.
 - Terraform state is local to this machine.
 
 ## Tear down
