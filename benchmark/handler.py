@@ -106,7 +106,7 @@ def launch_benchmark(params=None):
     cf_domain = os.environ.get("CLOUDFRONT_DOMAIN", "")
 
     run_id = f"benchmark-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
-    inst_type = params.get("instance_type") or os.environ.get("INSTANCE_TYPE", "c7a.large")
+    inst_type = params.get("instance_type") or os.environ.get("INSTANCE_TYPE", "r8a.xlarge")
 
     s3 = boto3.client("s3")
     ec2 = boto3.client("ec2")
