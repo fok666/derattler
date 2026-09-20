@@ -1,4 +1,5 @@
-import subprocess, tempfile, time, unittest
+import os, subprocess, sys, tempfile, time, unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from handler import FFMPEG, stabilize
 
 

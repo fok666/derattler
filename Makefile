@@ -13,11 +13,11 @@ build/ffmpeg-$(ARCH):               # static ffmpeg with libvidstab, ~50 MB
 	curl -fL $(FFMPEG_URL) | tar -xJ -C build/ff --strip-components=1
 	mv build/ff/ffmpeg $@ && rm -rf build/ff
 
-build/web.zip: web/handler.py web/index.html
-	rm -f $@ && cd web && zip -q ../$@ handler.py index.html
+build/web.zip: web/handler.py web/index.html web/presets.js presets.json
+	rm -f $@ && cp presets.json web/ && cd web && zip -q ../$@ handler.py index.html presets.js presets.json && rm -f web/presets.json
 
-build/worker.zip: worker/handler.py build/ffmpeg-$(ARCH)
-	rm -rf $@ build/worker && mkdir build/worker && cp worker/handler.py build/worker/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
+build/worker.zip: worker/handler.py presets.json build/ffmpeg-$(ARCH)
+	rm -rf $@ build/worker && mkdir build/worker && cp worker/handler.py presets.json build/worker/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
 	cd build/worker && zip -qr ../worker.zip .
 
 test: build/ffmpeg-$(ARCH)          # same runtime image and ffmpeg binary as production

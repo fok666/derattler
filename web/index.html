@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>derattler</title>
+<script src="presets.js"></script>
 <style>
   body{font:15px/1.45 system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#222;background:#f6f6f4}
   h1{font-weight:600;margin:0 0 1rem}h1 small{color:#888;font-weight:400;font-size:.6em;margin-left:.5rem}
@@ -57,10 +58,16 @@
 
   <div class="presets-row">
     <span class="preset-label">Preset:</span>
-    <button type="button" class="preset-btn active" data-preset="handheld">Handheld (Default)</button>
-    <button type="button" class="preset-btn" data-preset="mild">Mild Shake</button>
-    <button type="button" class="preset-btn" data-preset="action">Heavy Action</button>
-    <button type="button" class="preset-btn" data-preset="tripod">Virtual Tripod</button>
+    <div id="presetsButtonsContainer" style="display:inline-flex;gap:.4rem;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="preset-btn active" data-preset="handheld">Handheld (Default)</button>
+      <button type="button" class="preset-btn" data-preset="mild">Mild Shake</button>
+      <button type="button" class="preset-btn" data-preset="action">Heavy Action</button>
+      <button type="button" class="preset-btn" data-preset="tripod">Virtual Tripod</button>
+      <button type="button" class="preset-btn" data-preset="cinematic">Cinematic Float</button>
+    </div>
+    <select id="testingPresetSelect" style="font-size:.85em;padding:.2em .6em;border-radius:1em;border:1px solid #ccc;background:#fff;cursor:pointer;">
+      <option value="">🧪 Testing Variations...</option>
+    </select>
     <button type="button" class="preset-btn" data-preset="custom" disabled>Custom</button>
   </div>
 
@@ -239,17 +246,45 @@ $('#file').onchange = () => {
 $('#long').onchange = () => updateUploadEstimate();
 $('#downscale').onchange = () => updateUploadEstimate();
 
-const PRESETS = {
-  handheld: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
-  mild:     { shakiness: 4, accuracy: 10, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 15, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
-  action:   { shakiness: 10, accuracy: 15, stepsize: 6, optzoom: 2, zoomspeed: 0.25, smoothing: 45, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
-  tripod:   { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 0,  maxshift: -1, maxangle: -1.0, crop: 0, tripod: 1, interpol: "bicubic" }
+const DEFAULT_FALLBACK_PRESETS = {
+  handheld: { label: "Handheld (Default)", category: "production", params: { shakiness: 8, accuracy: 10, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  mild:     { label: "Mild Shake", category: "production", params: { shakiness: 4, accuracy: 8, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 15, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  action:   { label: "Heavy Action", category: "production", params: { shakiness: 10, accuracy: 12, stepsize: 6, optzoom: 2, zoomspeed: 0.25, smoothing: 45, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  tripod:   { label: "Virtual Tripod", category: "production", params: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 0, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 1, interpol: "bicubic" } },
+  cinematic:{ label: "Cinematic Float", category: "production", params: { shakiness: 6, accuracy: 12, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 60, maxshift: 150, maxangle: 0.5, crop: 0, tripod: 0, interpol: "bicubic" } }
 };
 
+const PRESETS = (window.PRESETS && Object.keys(window.PRESETS).length > 0) ? window.PRESETS : DEFAULT_FALLBACK_PRESETS;
+
+function initTestingPresets() {
+  const sel = $('#testingPresetSelect');
+  if (!sel) return;
+  for (const [key, val] of Object.entries(PRESETS)) {
+    if (val.category === 'testing') {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = val.label || key;
+      opt.title = val.description || '';
+      sel.appendChild(opt);
+    }
+  }
+  sel.onchange = () => {
+    if (sel.value) {
+      applyPreset(sel.value);
+      document.querySelectorAll('.preset-btn').forEach(btn => btn.classList.remove('active'));
+    }
+  };
+}
+
 function setActivePreset(name) {
+  const isCustom = (name === 'custom');
   document.querySelectorAll('.preset-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.preset === name);
   });
+  const sel = $('#testingPresetSelect');
+  if (sel && (!name || PRESETS[name]?.category !== 'testing')) {
+    sel.value = "";
+  }
 }
 
 function updateReadouts() {
@@ -271,8 +306,9 @@ function updateReadouts() {
 }
 
 function applyPreset(name) {
-  const p = PRESETS[name];
-  if (!p) return;
+  const presetEntry = PRESETS[name];
+  if (!presetEntry) return;
+  const p = presetEntry.params || presetEntry;
   $('#shakiness').value = p.shakiness;
   $('#accuracy').value = p.accuracy;
   $('#stepsize').value = p.stepsize;
@@ -289,9 +325,15 @@ function applyPreset(name) {
   setActivePreset(name);
 }
 
+initTestingPresets();
+
 document.querySelectorAll('.preset-btn').forEach(btn => {
   if (btn.dataset.preset === 'custom') return;
-  btn.onclick = () => applyPreset(btn.dataset.preset);
+  btn.onclick = () => {
+    const sel = $('#testingPresetSelect');
+    if (sel) sel.value = "";
+    applyPreset(btn.dataset.preset);
+  };
 });
 
 const advInputs = ['#shakiness', '#accuracy', '#stepsize', '#optzoom', '#zoomspeed', '#smoothing', '#maxshift', '#maxangle', '#crop', '#interpol', '#tripod'];

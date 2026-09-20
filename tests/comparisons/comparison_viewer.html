@@ -1,0 +1,929 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>derattler - Vidstab Configuration Benchmark & Comparison</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card-bg: #1a1d27;
+      --text: #e6e8ee;
+      --muted: #8b92a5;
+      --accent: #4f8cff;
+      --accent-hover: #3a75e6;
+      --border: #2a2e3d;
+      --tag-prod: #234d31;
+      --tag-prod-text: #73e696;
+      --tag-test: #4a3410;
+      --tag-test-text: #f0b043;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0; padding: 2rem;
+      background: var(--bg); color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header { margin-bottom: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 1rem; }
+    h1 { margin: 0 0 .4rem; font-size: 1.8rem; font-weight: 600; }
+    p.subtitle { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    
+    .selectors-row {
+      display: flex; gap: 1rem; flex-wrap: wrap; align-items: center;
+      background: var(--card-bg); padding: 1rem; border-radius: 8px; border: 1px solid var(--border);
+      margin-bottom: 1.5rem;
+    }
+    .selector-group { display: flex; flex-direction: column; gap: 0.3rem; }
+    .selector-group label { font-size: 0.8rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; font-weight: 600; }
+    select {
+      background: #252a38; color: #fff; border: 1px solid var(--border);
+      padding: 0.5rem 0.8rem; border-radius: 6px; font-size: 0.95rem; cursor: pointer; outline: none;
+    }
+    select:focus { border-color: var(--accent); }
+
+    .preview-card {
+      background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 1.2rem; margin-bottom: 1.5rem;
+    }
+    .video-wrap { position: relative; width: 100%; border-radius: 6px; overflow: hidden; background: #000; }
+    video { width: 100%; max-height: 600px; display: block; }
+
+    .preset-info {
+      margin-top: 1rem; display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem;
+    }
+    @media(max-width: 768px) { .preset-info { grid-template-columns: 1fr; } }
+    .info-title { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.6rem; }
+    .tag { font-size: 0.75rem; padding: 0.15rem 0.6rem; border-radius: 1rem; text-transform: uppercase; font-weight: 700; }
+    .tag-production { background: var(--tag-prod); color: var(--tag-prod-text); }
+    .tag-testing { background: var(--tag-test); color: var(--tag-test-text); }
+    .info-desc { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.8rem; }
+
+    .params-table, .metrics-table {
+      width: 100%; border-collapse: collapse; font-size: 0.85rem;
+    }
+    .params-table th, .params-table td, .metrics-table th, .metrics-table td {
+      padding: 0.4rem 0.6rem; text-align: left; border-bottom: 1px solid var(--border);
+    }
+    .params-table th, .metrics-table th { color: var(--muted); font-weight: 500; }
+    .params-table td { font-family: monospace; }
+
+    .section-title { font-size: 1.2rem; font-weight: 600; margin: 2rem 0 1rem; }
+    .all-results-card {
+      background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto;
+    }
+    .matrix-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .matrix-table th, .matrix-table td { padding: 0.6rem 0.8rem; text-align: left; border-bottom: 1px solid var(--border); }
+    .matrix-table th { background: #222634; color: var(--muted); font-weight: 600; }
+    .matrix-table tr:hover td { background: #232837; cursor: pointer; }
+    .matrix-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>derattler - Vidstab Configuration Benchmark & Matrix</h1>
+    <p class="subtitle">Side-by-side comparison of best-practice FFmpeg & vidstab parameter presets across representative 20s test segments.</p>
+  </header>
+
+  <div class="selectors-row">
+    <div class="selector-group">
+      <label for="segSelect">Video Segment</label>
+      <select id="segSelect"></select>
+    </div>
+    <div class="selector-group">
+      <label for="presetSelect">Configuration Preset</label>
+      <select id="presetSelect"></select>
+    </div>
+  </div>
+
+  <div class="preview-card">
+    <div class="video-wrap">
+      <video id="player" controls autoplay loop playsinline></video>
+    </div>
+    <div class="preset-info">
+      <div>
+        <div class="info-title">
+          <span id="presetTitle">Preset Name</span>
+          <span id="presetBadge" class="tag"></span>
+        </div>
+        <div id="presetDesc" class="info-desc"></div>
+        <table class="params-table" id="paramsTable">
+          <thead><tr><th>Parameter</th><th>Value</th><th>Meaning</th></tr></thead>
+          <tbody id="paramsBody"></tbody>
+        </table>
+      </div>
+      <div>
+        <h4 style="margin: 0 0 0.5rem; color: var(--muted); font-size: 0.85rem; text-transform: uppercase;">Benchmark Performance</h4>
+        <table class="metrics-table">
+          <tr><th>Pass 1 (Motion Detection)</th><td id="mDetect" class="num">-</td></tr>
+          <tr><th>Pass 2 (Transform + Encode)</th><td id="mTrans" class="num">-</td></tr>
+          <tr><th>Comparison Render</th><td id="mComp" class="num">-</td></tr>
+          <tr><th>Total Processing Time</th><td id="mTotal" class="num" style="font-weight: 600; color: #fff;">-</td></tr>
+          <tr><th>Stabilized Size</th><td id="mStabSize" class="num">-</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">All Configuration Runs Matrix</div>
+  <div class="all-results-card">
+    <table class="matrix-table" id="matrixTable">
+      <thead>
+        <tr>
+          <th>Segment</th>
+          <th>Preset</th>
+          <th>Category</th>
+          <th class="num">Shakiness</th>
+          <th class="num">Accuracy</th>
+          <th class="num">Smoothing</th>
+          <th>Zoom Mode</th>
+          <th class="num">Total Time</th>
+          <th class="num">Output Size</th>
+        </tr>
+      </thead>
+      <tbody id="matrixBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const DATA = [
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "handheld",
+    "label": "Handheld (Balanced)",
+    "category": "production",
+    "description": "Default profile for walking or general handheld footage with natural camera movement.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 30,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.44,
+    "time_transform_s": 5.81,
+    "time_comparison_s": 5.38,
+    "total_time_s": 17.63,
+    "stabilized_file": "VID_20260906_164424_000_handheld_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_handheld_comparison.mp4",
+    "stabilized_size_mb": 17.96,
+    "comparison_size_mb": 10.52
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "mild",
+    "label": "Mild Shake",
+    "category": "production",
+    "description": "Light compensation for slow pans and minimal camera jitter with low zoom crop.",
+    "params": {
+      "shakiness": 4,
+      "accuracy": 8,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 15,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 5.96,
+    "time_transform_s": 5.76,
+    "time_comparison_s": 5.38,
+    "total_time_s": 17.1,
+    "stabilized_file": "VID_20260906_164424_000_mild_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_mild_comparison.mp4",
+    "stabilized_size_mb": 19.66,
+    "comparison_size_mb": 10.98
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "action",
+    "label": "Heavy Action",
+    "category": "production",
+    "description": "Aggressive stabilization with adaptive zoom for running, cycling, and sports.",
+    "params": {
+      "shakiness": 10,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.25,
+      "smoothing": 45,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.03,
+    "time_transform_s": 5.81,
+    "time_comparison_s": 5.39,
+    "total_time_s": 18.23,
+    "stabilized_file": "VID_20260906_164424_000_action_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_action_comparison.mp4",
+    "stabilized_size_mb": 17.83,
+    "comparison_size_mb": 10.37
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "tripod",
+    "label": "Virtual Tripod",
+    "category": "production",
+    "description": "Locks reference frame to simulate stationary mount (best for fixed shots).",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 15,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 0,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 1,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 13.99,
+    "time_transform_s": 5.77,
+    "time_comparison_s": 5.39,
+    "total_time_s": 25.15,
+    "stabilized_file": "VID_20260906_164424_000_tripod_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_tripod_comparison.mp4",
+    "stabilized_size_mb": 16.68,
+    "comparison_size_mb": 10.15
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "cinematic",
+    "label": "Cinematic Float",
+    "category": "production",
+    "description": "Extended smoothing window and motion drift limits for filmic sweeping shots.",
+    "params": {
+      "shakiness": 6,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 60,
+      "maxshift": 150,
+      "maxangle": 0.5,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.96,
+    "time_transform_s": 5.74,
+    "time_comparison_s": 5.55,
+    "total_time_s": 18.25,
+    "stabilized_file": "VID_20260906_164424_000_cinematic_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_cinematic_comparison.mp4",
+    "stabilized_size_mb": 14.61,
+    "comparison_size_mb": 9.36
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_subtle_smooth",
+    "label": "[Testing] Subtle Smoothing",
+    "category": "testing",
+    "description": "Low smoothing and low shakiness to reduce micro-jitters without losing handheld feel.",
+    "params": {
+      "shakiness": 4,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 20,
+      "maxshift": 80,
+      "maxangle": 0.3,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.45,
+    "time_transform_s": 5.76,
+    "time_comparison_s": 5.41,
+    "total_time_s": 17.62,
+    "stabilized_file": "VID_20260906_164424_000_test_subtle_smooth_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_subtle_smooth_comparison.mp4",
+    "stabilized_size_mb": 19.18,
+    "comparison_size_mb": 10.85
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_ultra_smooth",
+    "label": "[Testing] Ultra Smooth Float",
+    "category": "testing",
+    "description": "High smoothing window (80 frames) with bounded shift/angle to test maximum steadiness.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 80,
+      "maxshift": 200,
+      "maxangle": 0.7,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.01,
+    "time_transform_s": 5.78,
+    "time_comparison_s": 5.28,
+    "total_time_s": 18.07,
+    "stabilized_file": "VID_20260906_164424_000_test_ultra_smooth_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_ultra_smooth_comparison.mp4",
+    "stabilized_size_mb": 12.95,
+    "comparison_size_mb": 8.79
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_adaptive_fast",
+    "label": "[Testing] Adaptive Zoom - Fast Recovery",
+    "category": "testing",
+    "description": "Adaptive zoom with 0.50 zoom speed to quickly reclaim field of view after violent shake.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.5,
+      "smoothing": 35,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.52,
+    "time_transform_s": 5.69,
+    "time_comparison_s": 5.36,
+    "total_time_s": 17.57,
+    "stabilized_file": "VID_20260906_164424_000_test_adaptive_fast_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_adaptive_fast_comparison.mp4",
+    "stabilized_size_mb": 19.26,
+    "comparison_size_mb": 10.79
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_adaptive_gentle",
+    "label": "[Testing] Adaptive Zoom - Gentle Drift",
+    "category": "testing",
+    "description": "Adaptive zoom with slow 0.08 zoom speed to prevent distracting optical breathing.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.08,
+      "smoothing": 35,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.45,
+    "time_transform_s": 5.85,
+    "time_comparison_s": 5.36,
+    "total_time_s": 17.67,
+    "stabilized_file": "VID_20260906_164424_000_test_adaptive_gentle_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_adaptive_gentle_comparison.mp4",
+    "stabilized_size_mb": 17.68,
+    "comparison_size_mb": 10.37
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_high_accuracy",
+    "label": "[Testing] High Accuracy Grid",
+    "category": "testing",
+    "description": "Dense motion estimation search grid (stepsize 4, accuracy 15) for intricate textures.",
+    "params": {
+      "shakiness": 7,
+      "accuracy": 15,
+      "stepsize": 4,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 30,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 12.6,
+    "time_transform_s": 5.81,
+    "time_comparison_s": 5.39,
+    "total_time_s": 23.81,
+    "stabilized_file": "VID_20260906_164424_000_test_high_accuracy_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_high_accuracy_comparison.mp4",
+    "stabilized_size_mb": 18.07,
+    "comparison_size_mb": 10.51
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_tripod_tight",
+    "label": "[Testing] Strict Tripod Lock",
+    "category": "testing",
+    "description": "Virtual tripod with maximum detector accuracy (15) and shakiness (10) for dead-still locking.",
+    "params": {
+      "shakiness": 10,
+      "accuracy": 15,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 0,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 1,
+      "tripod": 1,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 14.12,
+    "time_transform_s": 5.66,
+    "time_comparison_s": 5.33,
+    "total_time_s": 25.1,
+    "stabilized_file": "VID_20260906_164424_000_test_tripod_tight_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_tripod_tight_comparison.mp4",
+    "stabilized_size_mb": 16.68,
+    "comparison_size_mb": 10.12
+  },
+  {
+    "segment": "VID_20260906_164424_000",
+    "preset_id": "test_no_zoom_wide",
+    "label": "[Testing] Full Frame Wide (No Zoom)",
+    "category": "testing",
+    "description": "Zero zoom crop (optzoom=0) to maintain 100% original field of view, showing stabilized border motion.",
+    "params": {
+      "shakiness": 6,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 0,
+      "zoomspeed": 0.25,
+      "smoothing": 25,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.54,
+    "time_transform_s": 5.66,
+    "time_comparison_s": 5.32,
+    "total_time_s": 17.51,
+    "stabilized_file": "VID_20260906_164424_000_test_no_zoom_wide_stabilized.mp4",
+    "comparison_file": "VID_20260906_164424_000_test_no_zoom_wide_comparison.mp4",
+    "stabilized_size_mb": 20.38,
+    "comparison_size_mb": 11.12
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "handheld",
+    "label": "Handheld (Balanced)",
+    "category": "production",
+    "description": "Default profile for walking or general handheld footage with natural camera movement.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 30,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.61,
+    "time_transform_s": 4.66,
+    "time_comparison_s": 3.41,
+    "total_time_s": 15.68,
+    "stabilized_file": "VID_20260918_160116_000_handheld_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_handheld_comparison.mp4",
+    "stabilized_size_mb": 16.22,
+    "comparison_size_mb": 12.01
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "mild",
+    "label": "Mild Shake",
+    "category": "production",
+    "description": "Light compensation for slow pans and minimal camera jitter with low zoom crop.",
+    "params": {
+      "shakiness": 4,
+      "accuracy": 8,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 15,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 6.59,
+    "time_transform_s": 4.9,
+    "time_comparison_s": 3.5,
+    "total_time_s": 14.99,
+    "stabilized_file": "VID_20260918_160116_000_mild_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_mild_comparison.mp4",
+    "stabilized_size_mb": 18.92,
+    "comparison_size_mb": 12.76
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "action",
+    "label": "Heavy Action",
+    "category": "production",
+    "description": "Aggressive stabilization with adaptive zoom for running, cycling, and sports.",
+    "params": {
+      "shakiness": 10,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.25,
+      "smoothing": 45,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 8.0,
+    "time_transform_s": 4.65,
+    "time_comparison_s": 3.45,
+    "total_time_s": 16.09,
+    "stabilized_file": "VID_20260918_160116_000_action_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_action_comparison.mp4",
+    "stabilized_size_mb": 5.66,
+    "comparison_size_mb": 8.81
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "tripod",
+    "label": "Virtual Tripod",
+    "category": "production",
+    "description": "Locks reference frame to simulate stationary mount (best for fixed shots).",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 15,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 0,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 1,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 12.23,
+    "time_transform_s": 4.61,
+    "time_comparison_s": 3.41,
+    "total_time_s": 20.25,
+    "stabilized_file": "VID_20260918_160116_000_tripod_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_tripod_comparison.mp4",
+    "stabilized_size_mb": 20.97,
+    "comparison_size_mb": 13.49
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "cinematic",
+    "label": "Cinematic Float",
+    "category": "production",
+    "description": "Extended smoothing window and motion drift limits for filmic sweeping shots.",
+    "params": {
+      "shakiness": 6,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 60,
+      "maxshift": 150,
+      "maxangle": 0.5,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 8.06,
+    "time_transform_s": 4.65,
+    "time_comparison_s": 3.47,
+    "total_time_s": 16.18,
+    "stabilized_file": "VID_20260918_160116_000_cinematic_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_cinematic_comparison.mp4",
+    "stabilized_size_mb": 12.72,
+    "comparison_size_mb": 11.02
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_subtle_smooth",
+    "label": "[Testing] Subtle Smoothing",
+    "category": "testing",
+    "description": "Low smoothing and low shakiness to reduce micro-jitters without losing handheld feel.",
+    "params": {
+      "shakiness": 4,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 20,
+      "maxshift": 80,
+      "maxangle": 0.3,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.69,
+    "time_transform_s": 4.73,
+    "time_comparison_s": 3.47,
+    "total_time_s": 15.89,
+    "stabilized_file": "VID_20260918_160116_000_test_subtle_smooth_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_subtle_smooth_comparison.mp4",
+    "stabilized_size_mb": 18.27,
+    "comparison_size_mb": 12.59
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_ultra_smooth",
+    "label": "[Testing] Ultra Smooth Float",
+    "category": "testing",
+    "description": "High smoothing window (80 frames) with bounded shift/angle to test maximum steadiness.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 12,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 80,
+      "maxshift": 200,
+      "maxangle": 0.7,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.96,
+    "time_transform_s": 4.78,
+    "time_comparison_s": 3.51,
+    "total_time_s": 16.25,
+    "stabilized_file": "VID_20260918_160116_000_test_ultra_smooth_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_ultra_smooth_comparison.mp4",
+    "stabilized_size_mb": 10.6,
+    "comparison_size_mb": 10.33
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_adaptive_fast",
+    "label": "[Testing] Adaptive Zoom - Fast Recovery",
+    "category": "testing",
+    "description": "Adaptive zoom with 0.50 zoom speed to quickly reclaim field of view after violent shake.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.5,
+      "smoothing": 35,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.77,
+    "time_transform_s": 4.78,
+    "time_comparison_s": 3.42,
+    "total_time_s": 15.97,
+    "stabilized_file": "VID_20260918_160116_000_test_adaptive_fast_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_adaptive_fast_comparison.mp4",
+    "stabilized_size_mb": 13.21,
+    "comparison_size_mb": 11.08
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_adaptive_gentle",
+    "label": "[Testing] Adaptive Zoom - Gentle Drift",
+    "category": "testing",
+    "description": "Adaptive zoom with slow 0.08 zoom speed to prevent distracting optical breathing.",
+    "params": {
+      "shakiness": 8,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 2,
+      "zoomspeed": 0.08,
+      "smoothing": 35,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.71,
+    "time_transform_s": 4.62,
+    "time_comparison_s": 3.41,
+    "total_time_s": 15.74,
+    "stabilized_file": "VID_20260918_160116_000_test_adaptive_gentle_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_adaptive_gentle_comparison.mp4",
+    "stabilized_size_mb": 2.29,
+    "comparison_size_mb": 7.69
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_high_accuracy",
+    "label": "[Testing] High Accuracy Grid",
+    "category": "testing",
+    "description": "Dense motion estimation search grid (stepsize 4, accuracy 15) for intricate textures.",
+    "params": {
+      "shakiness": 7,
+      "accuracy": 15,
+      "stepsize": 4,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 30,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 18.82,
+    "time_transform_s": 4.68,
+    "time_comparison_s": 3.28,
+    "total_time_s": 26.78,
+    "stabilized_file": "VID_20260918_160116_000_test_high_accuracy_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_high_accuracy_comparison.mp4",
+    "stabilized_size_mb": 16.39,
+    "comparison_size_mb": 12.08
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_tripod_tight",
+    "label": "[Testing] Strict Tripod Lock",
+    "category": "testing",
+    "description": "Virtual tripod with maximum detector accuracy (15) and shakiness (10) for dead-still locking.",
+    "params": {
+      "shakiness": 10,
+      "accuracy": 15,
+      "stepsize": 6,
+      "optzoom": 1,
+      "zoomspeed": 0.25,
+      "smoothing": 0,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 1,
+      "tripod": 1,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 12.13,
+    "time_transform_s": 4.59,
+    "time_comparison_s": 3.37,
+    "total_time_s": 20.09,
+    "stabilized_file": "VID_20260918_160116_000_test_tripod_tight_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_tripod_tight_comparison.mp4",
+    "stabilized_size_mb": 20.97,
+    "comparison_size_mb": 13.5
+  },
+  {
+    "segment": "VID_20260918_160116_000",
+    "preset_id": "test_no_zoom_wide",
+    "label": "[Testing] Full Frame Wide (No Zoom)",
+    "category": "testing",
+    "description": "Zero zoom crop (optzoom=0) to maintain 100% original field of view, showing stabilized border motion.",
+    "params": {
+      "shakiness": 6,
+      "accuracy": 10,
+      "stepsize": 6,
+      "optzoom": 0,
+      "zoomspeed": 0.25,
+      "smoothing": 25,
+      "maxshift": -1,
+      "maxangle": -1.0,
+      "crop": 0,
+      "tripod": 0,
+      "interpol": "bicubic"
+    },
+    "time_detect_s": 7.71,
+    "time_transform_s": 4.71,
+    "time_comparison_s": 3.53,
+    "total_time_s": 15.95,
+    "stabilized_file": "VID_20260918_160116_000_test_no_zoom_wide_stabilized.mp4",
+    "comparison_file": "VID_20260918_160116_000_test_no_zoom_wide_comparison.mp4",
+    "stabilized_size_mb": 21.93,
+    "comparison_size_mb": 13.34
+  }
+];
+
+const PARAM_DESCRIPTIONS = {
+  shakiness: "Search area radius for shaking (1-10)",
+  accuracy: "Motion vector accuracy & block size (1-15)",
+  stepsize: "Search grid stepsize (smaller = finer grid)",
+  optzoom: "0=no zoom, 1=static zoom, 2=adaptive dynamic zoom",
+  zoomspeed: "Speed of adaptive zoom frame adjustments",
+  smoothing: "Number of frames for lowpass motion trajectory",
+  maxshift: "Max pixels translation correction limit (-1=unlimited)",
+  maxangle: "Max radians rotation correction limit (-1=unlimited)",
+  crop: "0=keep borders, 1=crop borders with black padding",
+  tripod: "1=virtual tripod fixed reference, 0=smoothing trajectory",
+  interpol: "Interpolation filter (bicubic, bilinear, linear, no)"
+};
+
+const segSelect = document.getElementById('segSelect');
+const presetSelect = document.getElementById('presetSelect');
+const player = document.getElementById('player');
+const presetTitle = document.getElementById('presetTitle');
+const presetBadge = document.getElementById('presetBadge');
+const presetDesc = document.getElementById('presetDesc');
+const paramsBody = document.getElementById('paramsBody');
+const matrixBody = document.getElementById('matrixBody');
+
+// Unique segments and presets
+const segments = [...new Set(DATA.map(d => d.segment))];
+const presets = [...new Set(DATA.map(d => d.preset_id))];
+
+segments.forEach(s => {
+  const opt = document.createElement('option');
+  opt.value = s; opt.textContent = s;
+  segSelect.appendChild(opt);
+});
+
+presets.forEach(pid => {
+  const item = DATA.find(d => d.preset_id === pid);
+  const opt = document.createElement('option');
+  opt.value = pid;
+  opt.textContent = (item ? item.label : pid);
+  presetSelect.appendChild(opt);
+});
+
+function renderCurrent() {
+  const curSeg = segSelect.value;
+  const curPreset = presetSelect.value;
+  const item = DATA.find(d => d.segment === curSeg && d.preset_id === curPreset) || DATA[0];
+  if (!item) return;
+
+  player.src = item.comparison_file;
+  presetTitle.textContent = item.label;
+  presetBadge.textContent = item.category;
+  presetBadge.className = 'tag tag-' + item.category;
+  presetDesc.textContent = item.description;
+
+  // Render params table
+  paramsBody.innerHTML = '';
+  for (const [k, v] of Object.entries(item.params)) {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td><strong>${k}</strong></td><td>${v}</td><td style="color:var(--muted)">${PARAM_DESCRIPTIONS[k] || ''}</td>`;
+    paramsBody.appendChild(row);
+  }
+
+  // Metrics
+  document.getElementById('mDetect').textContent = item.time_detect_s + ' s';
+  document.getElementById('mTrans').textContent = item.time_transform_s + ' s';
+  document.getElementById('mComp').textContent = item.time_comparison_s + ' s';
+  document.getElementById('mTotal').textContent = item.total_time_s + ' s';
+  document.getElementById('mStabSize').textContent = item.stabilized_size_mb + ' MB';
+}
+
+function renderMatrix() {
+  matrixBody.innerHTML = '';
+  DATA.forEach(item => {
+    const tr = document.createElement('tr');
+    const zoomText = item.params.optzoom === 2 ? `Adaptive (${item.params.zoomspeed})` : (item.params.optzoom === 1 ? 'Static' : 'None');
+    tr.innerHTML = `
+      <td>${item.segment}</td>
+      <td><strong>${item.label}</strong></td>
+      <td><span class="tag tag-${item.category}">${item.category}</span></td>
+      <td class="num">${item.params.shakiness}</td>
+      <td class="num">${item.params.accuracy}</td>
+      <td class="num">${item.params.smoothing}</td>
+      <td>${zoomText}</td>
+      <td class="num">${item.total_time_s} s</td>
+      <td class="num">${item.stabilized_size_mb} MB</td>
+    `;
+    tr.onclick = () => {
+      segSelect.value = item.segment;
+      presetSelect.value = item.preset_id;
+      renderCurrent();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    matrixBody.appendChild(tr);
+  });
+}
+
+segSelect.onchange = renderCurrent;
+presetSelect.onchange = renderCurrent;
+
+renderCurrent();
+renderMatrix();
+</script>
+</body>
+</html>

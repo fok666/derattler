@@ -1,0 +1,138 @@
+import json, os, sys, unittest
+
+# Add derattler root and packages to path
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT_DIR, "web"))
+sys.path.insert(0, os.path.join(ROOT_DIR, "worker"))
+
+import importlib.util
+
+# Helper to import handler from a path
+def import_from_path(module_name, file_path):
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+try:
+    import boto3
+except ImportError:
+    from unittest.mock import MagicMock
+    sys.modules["boto3"] = MagicMock()
+    sys.modules["botocore"] = MagicMock()
+    sys.modules["botocore.config"] = MagicMock()
+
+os.environ.setdefault("BUCKET", "test-bucket")
+os.environ.setdefault("APP_TOKEN", "test-token")
+
+worker_handler = import_from_path("worker_handler", os.path.join(ROOT_DIR, "worker", "handler.py"))
+web_handler = import_from_path("web_handler", os.path.join(ROOT_DIR, "web", "handler.py"))
+
+
+class PresetsTest(unittest.TestCase):
+    def test_load_presets_from_json(self):
+        self.assertTrue(hasattr(worker_handler, "load_presets"), "worker_handler must have load_presets")
+        presets = worker_handler.load_presets()
+        self.assertIsInstance(presets, dict)
+        self.assertIn("handheld", presets)
+        self.assertIn("mild", presets)
+        self.assertIn("action", presets)
+        self.assertIn("tripod", presets)
+        self.assertIn("cinematic", presets)
+
+        # Check testing variations
+        self.assertIn("test_subtle_smooth", presets)
+        self.assertIn("test_ultra_smooth", presets)
+        self.assertIn("test_adaptive_fast", presets)
+        self.assertIn("test_adaptive_gentle", presets)
+        self.assertIn("test_high_accuracy", presets)
+        self.assertIn("test_tripod_tight", presets)
+        self.assertIn("test_no_zoom_wide", presets)
+
+        # Verify each preset structure
+        for key, p in presets.items():
+            self.assertIn("label", p, f"Preset {key} missing 'label'")
+            self.assertIn("description", p, f"Preset {key} missing 'description'")
+            self.assertIn("category", p, f"Preset {key} missing 'category'")
+            self.assertIn(p["category"], ("production", "testing"), f"Preset {key} has invalid category")
+            self.assertIn("params", p, f"Preset {key} missing 'params'")
+            # Must pass validate_vidstab
+            validated = web_handler.validate_vidstab(p["params"])
+            self.assertIsInstance(validated, dict)
+
+    def test_all_presets_build_valid_filters(self):
+        presets = worker_handler.load_presets()
+        for key, p in presets.items():
+            det, trf = worker_handler.build_vidstab_filters("sample.trf", p["params"])
+            self.assertTrue(det.startswith("vidstabdetect="), f"Invalid det filter for {key}: {det}")
+            self.assertTrue(trf.startswith("vidstabtransform="), f"Invalid trf filter for {key}: {trf}")
+            self.assertIn("sample.trf", det)
+            self.assertIn("sample.trf", trf)
+
+    def test_presets_js_exists_and_matches_json(self):
+        js_path = os.path.join(ROOT_DIR, "web", "presets.js")
+        self.assertTrue(os.path.exists(js_path), f"presets.js does not exist at {js_path}")
+        with open(js_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("window.PRESETS", content)
+        # Verify it contains keys from presets.json
+        presets = worker_handler.load_presets()
+        for key in presets:
+            self.assertIn(f'"{key}"', content)
+
+    def test_web_handler_load_presets_and_routes(self):
+        self.assertTrue(hasattr(web_handler, "load_presets"), "web_handler must have load_presets")
+        presets = web_handler.load_presets()
+        self.assertIn("handheld", presets)
+        self.assertIn("test_subtle_smooth", presets)
+
+        # Test GET /presets.js
+        event_js = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/presets.js", "headers": {}}
+        res_js = web_handler.handler(event_js, None)
+        self.assertEqual(res_js["statusCode"], 200)
+        self.assertIn("application/javascript", res_js["headers"]["content-type"])
+        self.assertIn("window.PRESETS", res_js["body"])
+
+        # Test GET /presets (unauthenticated public or token authenticated)
+        event_presets = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/presets", "headers": {}}
+        res_presets = web_handler.handler(event_presets, None)
+        self.assertEqual(res_presets["statusCode"], 200)
+        data = json.loads(res_presets["body"])
+        self.assertIn("handheld", data)
+        self.assertIn("test_ultra_smooth", data)
+
+    def test_benchmark_script_execution_and_html_generation(self):
+        import tempfile, subprocess
+        from scripts.benchmark_presets import process_preset, generate_html_viewer, load_presets
+
+        d = tempfile.mkdtemp()
+        src = os.path.join(d, "shaky.mp4")
+        ffmpeg_bin = os.environ.get("FFMPEG", "ffmpeg")
+
+        # Generate a 1.5s synthetic shaky clip
+        subprocess.run([
+            ffmpeg_bin, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1.5",
+            "-vf", "crop=280:200:20+15*sin(n/2):20+10*cos(n/3)", "-pix_fmt", "yuv420p", src
+        ], check=True, capture_output=True)
+
+        presets = load_presets()
+        results = []
+        for pid in ("handheld", "test_subtle_smooth"):
+            res = process_preset(src, pid, presets[pid], d, downscale=False)
+            results.append(res)
+            self.assertTrue(os.path.exists(os.path.join(d, res["stabilized_file"])))
+            self.assertTrue(os.path.exists(os.path.join(d, res["comparison_file"])))
+            self.assertGreater(res["stabilized_size_mb"], 0)
+            self.assertGreater(res["comparison_size_mb"], 0)
+
+        html_file = generate_html_viewer(results, d)
+        self.assertTrue(os.path.exists(html_file))
+        with open(html_file, "r", encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("derattler - Vidstab Configuration Benchmark", html)
+        self.assertIn("handheld", html)
+        self.assertIn("test_subtle_smooth", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

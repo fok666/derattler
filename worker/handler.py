@@ -1,7 +1,7 @@
 """S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
 import json, os, shutil, subprocess, time, urllib.parse
 
-FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg"))
+FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg")) else (shutil.which("ffmpeg") or "ffmpeg"))
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
 FF_LOG = os.environ.get("FF_LOG", "/tmp/ffmpeg.log")  # EC2 tails this into the instance log
 
@@ -18,6 +18,25 @@ DEFAULT_VIDSTAB = {
     "tripod": 0,
     "interpol": "bicubic",
 }
+
+
+def load_presets(path=None):
+    """Load vidstab presets from JSON file with automatic search in package and project paths."""
+    candidates = [
+        path,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.json"),
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "presets.json"),
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            try:
+                with open(c, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                _log(f"warning: failed to load presets from {c}: {e}")
+    return {
+        "handheld": {"label": "Handheld (Balanced)", "category": "production", "description": "Default", "params": DEFAULT_VIDSTAB}
+    }
 
 
 def build_vidstab_filters(trf, params=None, downscale=False):
