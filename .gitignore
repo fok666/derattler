@@ -8,3 +8,4 @@ __pycache__/
 tests/**/*.mp4
 tests/**/*.trf
 tests/*.mp4
+.superpowers/

@@ -12,6 +12,11 @@ variable "app_token" { sensitive = true }          # any long random string; the
 variable "budget_email" { default = "" }           # empty disables the $10/month account-wide budget alarm
 variable "instance_type" { default = "r8a.large" } # long jobs: fastest single thread per $; spot ~ $0.047/h in eu-west-1
 variable "arch" { default = "x86_64" }             # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
+variable "max_worker_instances" {
+  type        = number
+  default     = 3
+  description = "Maximum number of concurrent EC2 spot worker instances for long jobs"
+}
 variable "github_repo" {
   type        = string
   default     = "fok666/derattler"
@@ -159,6 +164,8 @@ resource "aws_iam_role_policy" "worker" {
       { Effect = "Allow", Action = ["ec2:RunInstances", "ec2:CreateTags"], Resource = "*" },
       { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.instance.arn },
       { Effect = "Allow", Action = ["ssm:GetParameters"], Resource = "arn:aws:ssm:${var.region}::parameter/aws/service/ami-amazon-linux-latest/*" },
+      { Effect = "Allow", Action = ["sqs:SendMessage", "sqs:GetQueueAttributes"], Resource = aws_sqs_queue.jobs.arn },
+      { Effect = "Allow", Action = ["ec2:DescribeInstances"], Resource = "*" },
     ]
   })
 }
@@ -224,6 +231,11 @@ resource "aws_iam_role_policy" "instance" {
         Effect   = "Allow"
         Action   = ["cloudfront:CreateInvalidation"]
         Resource = aws_cloudfront_distribution.cdn.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
+        Resource = aws_sqs_queue.jobs.arn
       }
     ]
   })
@@ -269,6 +281,14 @@ resource "aws_security_group" "instance" {
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
+}
+
+# ---------- sqs job queue ----------
+resource "aws_sqs_queue" "jobs" {
+  name                       = "${local.name}-jobs"
+  visibility_timeout_seconds = 43200   # 12h; daemon extends per-job every 4 min
+  message_retention_seconds  = 604800  # 7 days, matches S3 lifecycle
+  receive_wait_time_seconds  = 20      # long-poll default
 }
 
 # ---------- lambdas ----------
@@ -331,6 +351,8 @@ resource "aws_lambda_function" "worker" {
       CODE_KEY             = aws_s3_object.worker_code.key
       CW_CONFIG_PARAM      = aws_ssm_parameter.cwagent.name
       LOG_GROUP            = aws_cloudwatch_log_group.instance.name
+      QUEUE_URL            = aws_sqs_queue.jobs.url
+      MAX_INSTANCES        = tostring(var.max_worker_instances)
     }
   }
   depends_on = [aws_cloudwatch_log_group.worker, aws_iam_role_policy_attachment.worker_logs]
@@ -694,4 +716,8 @@ output "log_groups" { # spot instances first, then the lambdas
     aws_cloudwatch_log_group.worker.name,
     aws_cloudwatch_log_group.web.name
   ]
+}
+
+output "queue_url" {
+  value = aws_sqs_queue.jobs.url
 }
