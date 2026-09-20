@@ -2,27 +2,39 @@ ARCH      ?= x86_64                # or arm64; must match infra var "arch"
 PLATFORM   = $(if $(filter x86_64,$(ARCH)),amd64,arm64)
 FFMPEG_URL = https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-$(if $(filter x86_64,$(ARCH)),amd64,arm64)-static.tar.xz
 PY_IMG     = public.ecr.aws/lambda/python:3.12
+PROFILE   ?= default
+REGION    ?= eu-west-1
 SINCE     ?= 1h
 GROUP     ?= /derattler/instance    # `cd infra && terraform output log_groups` lists the others
-.PHONY: build test deploy logs clean
+.PHONY: build test deploy logs clean sync-site sync-test-videos
 
-build: build/web.zip build/worker.zip
+build: build/web.zip build/worker.zip build/benchmark.zip
 
 build/ffmpeg-$(ARCH):               # static ffmpeg with libvidstab, ~50 MB
 	mkdir -p build/ff
 	curl -fL $(FFMPEG_URL) | tar -xJ -C build/ff --strip-components=1
 	mv build/ff/ffmpeg $@ && rm -rf build/ff
 
-build/web.zip: web/handler.py web/index.html web/presets.js presets.json
-	rm -f $@ && cp presets.json web/ && cd web && zip -q ../$@ handler.py index.html presets.js presets.json && rm -f web/presets.json
+build/web.zip: web/handler.py presets.json
+	mkdir -p build && rm -f $@ && cp presets.json web/ && cd web && zip -q ../$@ handler.py presets.json && rm -f web/presets.json
 
-build/worker.zip: worker/handler.py presets.json build/ffmpeg-$(ARCH)
-	rm -rf $@ build/worker && mkdir build/worker && cp worker/handler.py presets.json build/worker/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
+build/benchmark.zip: benchmark/handler.py
+	mkdir -p build && rm -f $@ && cd benchmark && zip -q ../$@ handler.py
+
+build/worker.zip: worker/handler.py presets.json build/ffmpeg-$(ARCH) scripts/benchmark_presets.py
+	rm -rf $@ build/worker && mkdir -p build/worker/scripts && cp worker/handler.py presets.json build/worker/ && cp scripts/benchmark_presets.py build/worker/scripts/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
 	cd build/worker && zip -qr ../worker.zip .
 
 test: build/ffmpeg-$(ARCH)          # same runtime image and ffmpeg binary as production
 	docker run --rm --platform linux/$(PLATFORM) -v "$(CURDIR)":/w -e FFMPEG=/w/build/ffmpeg-$(ARCH) -e AWS_DEFAULT_REGION=eu-west-1 \
 	  --entrypoint sh $(PY_IMG) -c 'cd /w/web && python3.12 -m unittest -v && cd /w/worker && python3.12 -m unittest -v'
+
+sync-site:
+	aws --profile $(PROFILE) --region $(REGION) s3 sync web/ s3://$$(cd infra && terraform output -raw bucket)/site/
+	aws --profile $(PROFILE) --region $(REGION) cloudfront create-invalidation --distribution-id $$(cd infra && terraform output -raw cloudfront_id) --paths "/*"
+
+sync-test-videos:
+	aws --profile $(PROFILE) --region $(REGION) s3 sync tests/ s3://$$(cd infra && terraform output -raw bucket)/test-videos/ --exclude "*" --include "*.mp4"
 
 deploy: build
 	cd infra && terraform init -input=false && terraform apply -var arch=$(ARCH)
