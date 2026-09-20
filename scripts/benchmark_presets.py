@@ -3,7 +3,7 @@
 benchmark_presets.py - Apply vidstab configurations to video segments and produce
 labeled side-by-side comparison videos and an interactive HTML report.
 """
-import argparse, concurrent.futures, json, os, subprocess, sys, threading, time
+import argparse, concurrent.futures, glob, json, os, subprocess, sys, threading, time
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _PRINT_LOCK = threading.Lock()
@@ -489,19 +489,33 @@ def main():
 
     all_presets = load_presets()
 
-    inputs = args.inputs
-    if not inputs:
-        inputs = [
-            os.path.join(ROOT_DIR, "tests", "VID_20260906_164424_000.mp4"),
-            os.path.join(ROOT_DIR, "tests", "VID_20260918_160116_000.mp4"),
-            os.path.join(ROOT_DIR, "tests", "VID_20260906_164424_002.mp4"),
-            os.path.join(ROOT_DIR, "tests", "VID_20260918_160116_002.mp4")
-        ]
+    raw_inputs = args.inputs
+    inputs = []
+    if raw_inputs:
+        for item in raw_inputs:
+            if os.path.exists(item) and os.path.isfile(item):
+                inputs.append(item)
+            else:
+                clean_name = os.path.basename(item)
+                pattern = item if "*" in item else f"*{clean_name}*"
+                matches = glob.glob(item) or glob.glob(os.path.join("tests", pattern)) or glob.glob(os.path.join(ROOT_DIR, "tests", pattern))
+                matches = [m for m in matches if m.lower().endswith((".mp4", ".mov", ".mkv")) and os.path.isfile(m)]
+                if matches:
+                    inputs.extend(matches)
 
-    for inp in inputs:
-        if not os.path.exists(inp):
-            print(f"Error: input file {inp} not found.", file=sys.stderr)
-            sys.exit(1)
+    # Deduplicate while preserving order
+    seen = set()
+    inputs = [x for x in inputs if not (x in seen or seen.add(x))]
+
+    if not inputs:
+        if raw_inputs:
+            print(f"Warning: Specified input pattern(s) {raw_inputs} didn't match any files. Scanning tests/ directory...", file=sys.stderr)
+        candidates = glob.glob("tests/*.mp4") or glob.glob(os.path.join(ROOT_DIR, "tests", "*.mp4"))
+        inputs = sorted(set(candidates))
+
+    if not inputs:
+        print("Error: No test video files found in tests/ directory.", file=sys.stderr)
+        sys.exit(1)
 
     target_preset_ids = args.presets or list(all_presets.keys())
     for pid in target_preset_ids:

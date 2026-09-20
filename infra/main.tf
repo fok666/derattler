@@ -184,10 +184,46 @@ resource "aws_iam_role_policy" "instance" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.b.arn}/long/*", "${aws_s3_bucket.b.arn}/code/*"] },
-      { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.b.arn}/out/*" },
-      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = "${aws_cloudwatch_log_group.instance.arn}:*" },
-      { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = aws_ssm_parameter.cwagent.arn },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = aws_s3_bucket.b.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = [
+          "${aws_s3_bucket.b.arn}/long/*",
+          "${aws_s3_bucket.b.arn}/code/*",
+          "${aws_s3_bucket.b.arn}/test-videos/*"
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = [
+          "${aws_s3_bucket.b.arn}/out/*",
+          "${aws_s3_bucket.b.arn}/site/benchmarks/*"
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+        Resource = [
+          "${aws_cloudwatch_log_group.instance.arn}:*",
+          "${aws_cloudwatch_log_group.benchmark.arn}:*"
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = aws_ssm_parameter.cwagent.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["cloudfront:CreateInvalidation"]
+        Resource = aws_cloudfront_distribution.cdn.arn
+      }
     ]
   })
 }
@@ -534,7 +570,7 @@ resource "aws_lambda_function" "benchmark" {
       SECURITY_GROUP_ID          = aws_security_group.instance.id
       INSTANCE_PROFILE_ARN       = aws_iam_instance_profile.instance.arn
       CW_CONFIG_PARAM            = aws_ssm_parameter.cwagent.name
-      LOG_GROUP                  = aws_cloudwatch_log_group.benchmark.name
+      LOG_GROUP                  = aws_cloudwatch_log_group.instance.name
       CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.cdn.id
       CLOUDFRONT_DOMAIN          = aws_cloudfront_distribution.cdn.domain_name
     }
