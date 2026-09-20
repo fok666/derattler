@@ -536,6 +536,7 @@ resource "aws_lambda_function" "benchmark" {
       CW_CONFIG_PARAM            = aws_ssm_parameter.cwagent.name
       LOG_GROUP                  = aws_cloudwatch_log_group.benchmark.name
       CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.cdn.id
+      CLOUDFRONT_DOMAIN          = aws_cloudfront_distribution.cdn.domain_name
     }
   }
   depends_on = [aws_cloudwatch_log_group.benchmark, aws_iam_role_policy_attachment.benchmark_logs]
@@ -574,6 +575,7 @@ data "aws_iam_policy_document" "github_assume" {
       variable = "token.actions.githubusercontent.com:sub"
       values   = [
         "repo:${var.github_repo}:*",
+        "repo:${replace(var.github_repo, "/", "*")}*:*",
         "repo:${var.github_repo}:ref:refs/heads/main"
       ]
     }
