@@ -37,12 +37,15 @@ python3 scripts/benchmark_presets.py {cli_args} --out-dir /tmp/comparisons 2>&1 
 RC=${{PIPESTATUS[0]}}
 
 if [ $RC -eq 0 ]; then
-  log "benchmark succeeded; uploading results to s3://$B/site/benchmarks/"
+  log "benchmark succeeded; uploading results to s3://$B/benchmarks/ and s3://$B/site/benchmarks/"
+  aws s3 sync --no-progress /tmp/comparisons/ s3://$B/benchmarks/ --cache-control "public, max-age=3600"
+  aws s3 sync --no-progress /tmp/comparisons/ s3://$B/benchmarks/history/$RUN_ID/
   aws s3 sync --no-progress /tmp/comparisons/ s3://$B/site/benchmarks/ --cache-control "public, max-age=3600"
   aws s3 sync --no-progress /tmp/comparisons/ s3://$B/site/benchmarks/history/$RUN_ID/
   
   # Status update
   echo '{{"status": "done", "run_id": "'"$RUN_ID"'", "completed_at": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'", "duration_s": '"$((SECONDS-T0))"'}}' > /tmp/status.json
+  aws s3 cp --no-progress /tmp/status.json s3://$B/benchmarks/status.json --content-type "application/json"
   aws s3 cp --no-progress /tmp/status.json s3://$B/site/benchmarks/status.json --content-type "application/json"
   
   if [ -n "{cf_dist_id}" ] && [ "{cf_dist_id}" != "None" ]; then
@@ -53,7 +56,9 @@ if [ $RC -eq 0 ]; then
 else
   log "benchmark failed with code $RC"
   echo '{{"status": "failed", "run_id": "'"$RUN_ID"'", "error_code": '"$RC"', "failed_at": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}' > /tmp/status.json
+  aws s3 cp --no-progress /tmp/status.json s3://$B/benchmarks/status.json --content-type "application/json"
   aws s3 cp --no-progress /tmp/status.json s3://$B/site/benchmarks/status.json --content-type "application/json"
+  tail -n 200 /tmp/benchmark.log | aws s3 cp --no-progress - s3://$B/benchmarks/error.txt
   tail -n 200 /tmp/benchmark.log | aws s3 cp --no-progress - s3://$B/site/benchmarks/error.txt
 fi
 """

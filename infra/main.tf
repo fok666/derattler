@@ -203,7 +203,8 @@ resource "aws_iam_role_policy" "instance" {
         Action   = ["s3:PutObject"]
         Resource = [
           "${aws_s3_bucket.b.arn}/out/*",
-          "${aws_s3_bucket.b.arn}/site/benchmarks/*"
+          "${aws_s3_bucket.b.arn}/site/benchmarks/*",
+          "${aws_s3_bucket.b.arn}/benchmarks/*"
         ]
       },
       {
