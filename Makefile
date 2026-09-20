@@ -22,8 +22,8 @@ build/web.zip: web/handler.py presets.json
 build/benchmark.zip: benchmark/handler.py
 	mkdir -p build && rm -f $@ && cd benchmark && zip -q ../$@ handler.py
 
-build/worker.zip: worker/handler.py presets.json build/ffmpeg-$(ARCH) scripts/benchmark_presets.py
-	rm -rf $@ build/worker && mkdir -p build/worker/scripts && cp worker/handler.py presets.json build/worker/ && cp scripts/benchmark_presets.py build/worker/scripts/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
+build/worker.zip: worker/handler.py worker/sqs_worker.py presets.json build/ffmpeg-$(ARCH) scripts/benchmark_presets.py
+	rm -rf $@ build/worker && mkdir -p build/worker/scripts && cp worker/handler.py worker/sqs_worker.py presets.json build/worker/ && cp scripts/benchmark_presets.py build/worker/scripts/ && cp build/ffmpeg-$(ARCH) build/worker/ffmpeg
 	cd build/worker && zip -qr ../worker.zip .
 
 test: build/ffmpeg-$(ARCH)          # same runtime image and ffmpeg binary as production

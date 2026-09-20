@@ -1,8 +1,10 @@
 # video derattler
 
 Personal video de-shaker on AWS. Upload a clip, get a stabilized MP4 and a
-side-by-side preview back. ffmpeg `vidstab` in a Lambda, one page of HTML,
-one Terraform file. Idle cost ≈ $0; about $0.09 per minute of 1080p video.
+side-by-side preview back. ffmpeg `vidstab` in a Lambda (short clips) or on
+SQS-driven EC2 Spot instances (long clips, up to one job per CPU core).
+One page of HTML, one Terraform file. Idle cost ≈ $0; about $0.09 per minute
+of 1080p video.
 
 ## Deploy
 
@@ -34,10 +36,11 @@ still runs; the log then only exists on the instance.
   so the ceiling is ≈ 1.5 min of 1080p per clip (4K: ~20 s). Longer → `error.txt`. Upgrade: same worker in Fargate Spot.
 - x86_64 by default: vidstab's detector is single-threaded and ran 1.7x faster than arm64 (193 s vs 331 s), which also
   makes it cheaper per clip. `make ARCH=arm64 deploy` switches.
-- Long clips run on a one-shot `c7a.large` spot instance (≈ $0.047/h). Measured: the 22 s 1080p clip took 70 s of processing
-  plus ~50 s boot, ≈ 3× realtime, so a 10-min clip ≈ 35 min ≈ $0.03. The browser
-  pre-ticks "long video" from the file's duration × resolution; toggle it if the guess is wrong. Hard cap 6 h per job; the
-  instance terminates itself. If spot is reclaimed the job shows "failed" after 16 min of silence: tick the box and upload again.
+- Long clips run on SQS-driven EC2 Spot instances (default `r8a.large`, ≈ $0.047/h). Each instance
+  processes up to one job per CPU core concurrently (CPU-pinned, nice=1). Up to 3 instances scale out
+  when queue depth exceeds active vCPU capacity; instances self-terminate after ~40s idle. Hard cap
+  6 h per job. If spot is reclaimed the SQS message becomes visible again and another instance picks
+  it up. The browser pre-ticks "long video" from the file's duration × resolution; toggle it if wrong.
 - 2 GB per upload. Files vanish after 7 days.
 - Configurable vidstab parameters: presets (Handheld, Mild Shake, Heavy Action, Virtual Tripod) and advanced tuning (shakiness, accuracy, zoom mode & speed, smoothing, max shift/angle, border crop, interpolation) passed via validated `x-amz-meta-vidstab` metadata on upload.
 - Terraform state is local to this machine.
