@@ -10,7 +10,7 @@ variable "profile" { default = "default" }
 variable "region" { default = "eu-west-1" }
 variable "app_token" { sensitive = true }          # any long random string; the UI prompts for it
 variable "budget_email" { default = "" }           # empty disables the $10/month account-wide budget alarm
-variable "instance_type" { default = "c7a.large" } # long jobs: fastest single thread per $; spot ~ $0.047/h in eu-west-1
+variable "instance_type" { default = "r8a.large" } # long jobs: fastest single thread per $; spot ~ $0.047/h in eu-west-1
 variable "arch" { default = "x86_64" }             # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
 variable "github_repo" {
   type        = string
