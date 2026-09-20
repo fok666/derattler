@@ -12,6 +12,16 @@ variable "app_token" { sensitive = true }          # any long random string; the
 variable "budget_email" { default = "" }           # empty disables the $10/month account-wide budget alarm
 variable "instance_type" { default = "c7a.large" } # long jobs: fastest single thread per $; spot ~ $0.047/h in eu-west-1
 variable "arch" { default = "x86_64" }             # measured 193 s vs 331 s on arm64 for the same clip; vidstab is single-threaded
+variable "github_repo" {
+  type        = string
+  default     = "fok666/derattler"
+  description = "GitHub repository (owner/repo) authorized to assume the benchmark role via OIDC"
+}
+variable "create_github_oidc_provider" {
+  type        = bool
+  default     = false
+  description = "Set to true if token.actions.githubusercontent.com OIDC provider does not already exist in the AWS account"
+}
 
 provider "aws" {
   profile = var.profile
@@ -52,11 +62,30 @@ resource "aws_s3_object" "worker_code" { # pulled by spot instances; same zip th
   source_hash = filemd5("${path.module}/../build/worker.zip") # not etag: multipart uploads never match a plain md5
 }
 
+resource "aws_s3_object" "site_index" {
+  bucket       = aws_s3_bucket.b.id
+  key          = "site/index.html"
+  source       = "${path.module}/../web/index.html"
+  source_hash  = filemd5("${path.module}/../web/index.html")
+  content_type = "text/html; charset=utf-8"
+}
+
+resource "aws_s3_object" "site_presets_js" {
+  bucket       = aws_s3_bucket.b.id
+  key          = "site/presets.js"
+  source       = "${path.module}/../web/presets.js"
+  source_hash  = filemd5("${path.module}/../web/presets.js")
+  content_type = "application/javascript; charset=utf-8"
+}
+
 resource "aws_s3_bucket_cors_configuration" "b" {
   bucket = aws_s3_bucket.b.id
   cors_rule {
     allowed_methods = ["POST", "GET"]
-    allowed_origins = [trimsuffix(aws_lambda_function_url.web.function_url, "/")]
+    allowed_origins = [
+      trimsuffix(aws_lambda_function_url.web.function_url, "/"),
+      "https://${aws_cloudfront_distribution.cdn.domain_name}"
+    ]
     allowed_headers = ["*"]
     expose_headers  = ["ETag"]
     max_age_seconds = 3600
@@ -300,14 +329,327 @@ resource "aws_budgets_budget" "b" {
   }
 }
 
+# ---------- cloudfront & edge delivery ----------
+resource "aws_cloudfront_origin_access_control" "s3" {
+  name                              = "${local.name}-s3-oac"
+  description                       = "OAC for derattler S3 static site and benchmark artifacts"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
+data "aws_cloudfront_cache_policy" "caching_optimized" {
+  name = "Managed-CachingOptimized"
+}
+
+data "aws_cloudfront_cache_policy" "caching_disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all_viewer_except_host_header" {
+  name = "Managed-AllViewerExceptHostHeader"
+}
+
+resource "aws_cloudfront_distribution" "cdn" {
+  enabled             = true
+  is_ipv6_enabled     = true
+  comment             = "derattler CDN with S3 static hosting and Lambda Function URL API"
+  default_root_object = "index.html"
+  price_class         = "PriceClass_100"
+
+  origin {
+    domain_name              = aws_s3_bucket.b.bucket_regional_domain_name
+    origin_id                = "s3-site"
+    origin_path              = "/site"
+    origin_access_control_id = aws_cloudfront_origin_access_control.s3.id
+  }
+
+  origin {
+    domain_name              = aws_s3_bucket.b.bucket_regional_domain_name
+    origin_id                = "s3-benchmarks"
+    origin_access_control_id = aws_cloudfront_origin_access_control.s3.id
+  }
+
+  origin {
+    domain_name = replace(replace(aws_lambda_function_url.web.function_url, "https://", ""), "/", "")
+    origin_id   = "lambda-web-api"
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id       = "s3-site"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
+    cached_methods         = ["GET", "HEAD"]
+    viewer_protocol_policy = "redirect-to-https"
+    compress               = true
+    cache_policy_id        = data.aws_cloudfront_cache_policy.caching_optimized.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern           = "/benchmarks/*"
+    target_origin_id       = "s3-benchmarks"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
+    cached_methods         = ["GET", "HEAD"]
+    viewer_protocol_policy = "redirect-to-https"
+    compress               = true
+    cache_policy_id        = data.aws_cloudfront_cache_policy.caching_optimized.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern             = "/jobs*"
+    target_origin_id         = "lambda-web-api"
+    allowed_methods          = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+    cached_methods           = ["GET", "HEAD"]
+    viewer_protocol_policy   = "redirect-to-https"
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host_header.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern             = "/presets"
+    target_origin_id         = "lambda-web-api"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    viewer_protocol_policy   = "redirect-to-https"
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host_header.id
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+}
+
+resource "aws_s3_bucket_policy" "cdn" {
+  bucket = aws_s3_bucket.b.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowCloudFrontServicePrincipalReadOnly"
+        Effect    = "Allow"
+        Principal = {
+          Service = "cloudfront.amazonaws.com"
+        }
+        Action   = "s3:GetObject"
+        Resource = [
+          "${aws_s3_bucket.b.arn}/site/*",
+          "${aws_s3_bucket.b.arn}/benchmarks/*"
+        ]
+        Condition = {
+          StringEquals = {
+            "AWS:SourceArn" = aws_cloudfront_distribution.cdn.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
+# ---------- benchmark lambda & spot runner ----------
+resource "aws_cloudwatch_log_group" "benchmark" {
+  name              = "/${local.name}/benchmark"
+  retention_in_days = 14
+}
+
+resource "aws_iam_role" "benchmark" {
+  name               = "${local.name}-benchmark"
+  assume_role_policy = data.aws_iam_policy_document.assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "benchmark_logs" {
+  role       = aws_iam_role.benchmark.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "benchmark" {
+  role = aws_iam_role.benchmark.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["ec2:RunInstances", "ec2:CreateTags"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = aws_iam_role.instance.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameters"]
+        Resource = "arn:aws:ssm:${var.region}::parameter/aws/service/ami-amazon-linux-latest/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = aws_s3_bucket.b.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "${aws_s3_bucket.b.arn}/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["cloudfront:CreateInvalidation"]
+        Resource = aws_cloudfront_distribution.cdn.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+        Resource = "${aws_cloudwatch_log_group.benchmark.arn}:*"
+      }
+    ]
+  })
+}
+
+resource "aws_lambda_function" "benchmark" {
+  function_name    = "${local.name}-benchmark"
+  role             = aws_iam_role.benchmark.arn
+  filename         = "${path.module}/../build/benchmark.zip"
+  source_code_hash = filebase64sha256("${path.module}/../build/benchmark.zip")
+  handler          = "handler.handler"
+  runtime          = "python3.12"
+  architectures    = [var.arch]
+  memory_size      = 256
+  timeout          = 60
+  environment {
+    variables = {
+      BUCKET                     = aws_s3_bucket.b.id
+      SECURITY_GROUP_ID          = aws_security_group.instance.id
+      INSTANCE_PROFILE_ARN       = aws_iam_instance_profile.instance.arn
+      CW_CONFIG_PARAM            = aws_ssm_parameter.cwagent.name
+      LOG_GROUP                  = aws_cloudwatch_log_group.benchmark.name
+      CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.cdn.id
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.benchmark, aws_iam_role_policy_attachment.benchmark_logs]
+}
+
+# ---------- github actions oidc ----------
+resource "aws_iam_openid_connect_provider" "github" {
+  count           = var.create_github_oidc_provider ? 1 : 0
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f8d22494da"]
+}
+
+locals {
+  github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "arn:aws:iam::${data.aws_caller_identity.me.account_id}:oidc-provider/token.actions.githubusercontent.com"
+}
+
+data "aws_iam_policy_document" "github_assume" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repo}:*"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_actions" {
+  name               = "${local.name}-github-benchmark"
+  assume_role_policy = data.aws_iam_policy_document.github_assume.json
+}
+
+resource "aws_iam_role_policy" "github_actions" {
+  role = aws_iam_role.github_actions.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = aws_lambda_function.benchmark.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:FilterLogEvents", "logs:GetLogEvents", "logs:DescribeLogStreams"]
+        Resource = ["${aws_cloudwatch_log_group.benchmark.arn}", "${aws_cloudwatch_log_group.benchmark.arn}:*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["cloudfront:GetInvalidation", "cloudfront:CreateInvalidation"]
+        Resource = aws_cloudfront_distribution.cdn.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = aws_s3_bucket.b.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.b.arn}/*"
+      }
+    ]
+  })
+}
+
+# ---------- outputs ----------
 output "url" {
+  value = "https://${aws_cloudfront_distribution.cdn.domain_name}"
+}
+
+output "cloudfront_id" {
+  value = aws_cloudfront_distribution.cdn.id
+}
+
+output "bucket" {
+  value = aws_s3_bucket.b.id
+}
+
+output "web_lambda_url" {
   value = aws_lambda_function_url.web.function_url
+}
+
+output "benchmark_lambda" {
+  value = aws_lambda_function.benchmark.function_name
+}
+
+output "github_actions_role_arn" {
+  value = aws_iam_role.github_actions.arn
 }
 
 output "logs_command" { # used by `make logs`
   value = "aws --profile ${var.profile} --region ${var.region} logs tail"
 }
 
-output "log_groups" { # spot instances first, then the two lambdas
-  value = [aws_cloudwatch_log_group.instance.name, aws_cloudwatch_log_group.worker.name, aws_cloudwatch_log_group.web.name]
+output "log_groups" { # spot instances first, then the lambdas
+  value = [
+    aws_cloudwatch_log_group.instance.name,
+    aws_cloudwatch_log_group.benchmark.name,
+    aws_cloudwatch_log_group.worker.name,
+    aws_cloudwatch_log_group.web.name
+  ]
 }
