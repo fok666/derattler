@@ -65,16 +65,16 @@ resource "aws_s3_object" "worker_code" { # pulled by spot instances; same zip th
 resource "aws_s3_object" "site_index" {
   bucket       = aws_s3_bucket.b.id
   key          = "site/index.html"
-  source       = "${path.module}/../web/index.html"
-  source_hash  = filemd5("${path.module}/../web/index.html")
+  source       = "${path.module}/../site/index.html"
+  source_hash  = filemd5("${path.module}/../site/index.html")
   content_type = "text/html; charset=utf-8"
 }
 
 resource "aws_s3_object" "site_presets_js" {
   bucket       = aws_s3_bucket.b.id
   key          = "site/presets.js"
-  source       = "${path.module}/../web/presets.js"
-  source_hash  = filemd5("${path.module}/../web/presets.js")
+  source       = "${path.module}/../site/presets.js"
+  source_hash  = filemd5("${path.module}/../site/presets.js")
   content_type = "application/javascript; charset=utf-8"
 }
 

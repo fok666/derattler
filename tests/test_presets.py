@@ -79,7 +79,7 @@ class PresetsTest(unittest.TestCase):
             self.assertIn("sample.trf", trf)
 
     def test_presets_js_exists_and_matches_json(self):
-        js_path = os.path.join(ROOT_DIR, "web", "presets.js")
+        js_path = os.path.join(ROOT_DIR, "site", "presets.js")
         self.assertTrue(os.path.exists(js_path), f"presets.js does not exist at {js_path}")
         with open(js_path, "r", encoding="utf-8") as f:
             content = f.read()
