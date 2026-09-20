@@ -52,7 +52,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure AWS Credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ env.BENCHMARK_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -92,11 +92,11 @@ jobs:
             exit 1
           fi
 
-          RUN_ID=$(jq -r '.body.run_id // empty' response.json)
-          INSTANCE_ID=$(jq -r '.body.instance_id // empty' response.json)
-          RESULTS_URL=$(jq -r '.body.results_url // empty' response.json)
-          SPOT_PRICE=$(jq -r '.body.spot_price_usd_hr // "market"' response.json)
-          LOG_GROUP=$(jq -r '.body.log_group // "/derattler/benchmark"' response.json)
+          RUN_ID=$(jq -r '.run_id // .body.run_id // empty' response.json)
+          INSTANCE_ID=$(jq -r '.instance_id // .body.instance_id // empty' response.json)
+          RESULTS_URL=$(jq -r '.cloudfront_url // .results_url // .body.results_url // empty' response.json)
+          SPOT_PRICE=$(jq -r '.spot_price_usd_hr // .body.spot_price_usd_hr // "market"' response.json)
+          LOG_GROUP=$(jq -r '.log_group // .body.log_group // "/derattler/benchmark"' response.json)
 
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "instance_id=$INSTANCE_ID" >> "$GITHUB_OUTPUT"
