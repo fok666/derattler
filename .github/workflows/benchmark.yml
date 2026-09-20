@@ -51,6 +51,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Debug OIDC Token Claims
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
+          PAYLOAD=$(echo "$TOKEN" | cut -d. -f2)
+          python3 -c "import sys, base64, json; p=sys.argv[1]; data=json.loads(base64.urlsafe_b64decode(p + '=' * (-len(p) % 4)).decode('utf-8')); print(json.dumps({k: data.get(k) for k in ['sub', 'aud', 'iss', 'repository', 'ref', 'event_name']}, indent=2))" "$PAYLOAD"
+
       - name: Configure AWS Credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
         with:
