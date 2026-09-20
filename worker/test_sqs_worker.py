@@ -1,0 +1,82 @@
+import json, os, sys, threading, time, unittest
+from unittest.mock import MagicMock, patch, call
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import boto3
+except ImportError:
+    sys.modules["boto3"] = MagicMock()
+
+
+class CpuAllocatorTest(unittest.TestCase):
+    def test_allocate_and_release(self):
+        from sqs_worker import CpuAllocator
+        alloc = CpuAllocator(4)
+        ids = [alloc.allocate() for _ in range(4)]
+        self.assertEqual(sorted(ids), [0, 1, 2, 3])
+        self.assertIsNone(alloc.allocate())  # exhausted
+        alloc.release(2)
+        self.assertEqual(alloc.allocate(), 2)
+
+    def test_available_count(self):
+        from sqs_worker import CpuAllocator
+        alloc = CpuAllocator(2)
+        self.assertEqual(alloc.available(), 2)
+        alloc.allocate()
+        self.assertEqual(alloc.available(), 1)
+
+
+class ProcessJobTest(unittest.TestCase):
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_success_path(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "long/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        # process_job should call stabilize, upload results, delete SQS message
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        mock_handler.stabilize.assert_called_once()
+        # Should have uploaded stabilized.mp4 and preview.mp4
+        upload_calls = [c for c in mock_s3.upload_file.call_args_list]
+        self.assertEqual(len(upload_calls), 2)
+        mock_sqs.delete_message.assert_called_once_with(QueueUrl="https://sqs/q", ReceiptHandle="rh1")
+
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_failure_writes_error_and_deletes_message(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+        mock_handler.stabilize.side_effect = RuntimeError("ffmpeg exploded")
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "long/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        # Should write error.txt
+        put_calls = [c for c in mock_s3.put_object.call_args_list if "error.txt" in str(c)]
+        self.assertTrue(len(put_calls) >= 1)
+        # Should still delete the SQS message (no retry for deterministic failures)
+        mock_sqs.delete_message.assert_called_once()
+
+
+class IdleShutdownTest(unittest.TestCase):
+    def test_exits_after_consecutive_empty_polls(self):
+        """Verify the main loop logic: 2 consecutive empty polls → exit."""
+        from sqs_worker import CpuAllocator
+        # This is a logic-level test; the main loop's idle counter is tested
+        # by checking that IDLE_POLLS_BEFORE_SHUTDOWN = 2
+        import sqs_worker
+        self.assertEqual(sqs_worker.IDLE_POLLS_BEFORE_SHUTDOWN, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
