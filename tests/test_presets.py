@@ -14,13 +14,22 @@ def import_from_path(module_name, file_path):
     spec.loader.exec_module(module)
     return module
 
-try:
-    import boto3
-except ImportError:
-    from unittest.mock import MagicMock
-    sys.modules["boto3"] = MagicMock()
-    sys.modules["botocore"] = MagicMock()
-    sys.modules["botocore.config"] = MagicMock()
+if "boto3" not in sys.modules:
+    try:
+        import boto3
+    except ImportError:
+        mock_boto = MagicMock()
+        sys.modules["boto3"] = mock_boto
+        sys.modules["botocore"] = mock_boto
+        sys.modules["botocore.config"] = mock_boto.config
+
+if "botocore" not in sys.modules:
+    try:
+        import botocore
+    except ImportError:
+        mock_boto = MagicMock()
+        sys.modules["botocore"] = mock_boto
+        sys.modules["botocore.config"] = mock_boto.config
 
 os.environ.setdefault("BUCKET", "test-bucket")
 os.environ.setdefault("APP_TOKEN", "test-token")
@@ -132,6 +141,36 @@ class PresetsTest(unittest.TestCase):
         self.assertIn("derattler - Vidstab Configuration Benchmark", html)
         self.assertIn("handheld", html)
         self.assertIn("test_subtle_smooth", html)
+
+    def test_parallel_benchmark_execution(self):
+        import tempfile, subprocess
+        from scripts.benchmark_presets import run_benchmark
+
+        d = tempfile.mkdtemp()
+        src1 = os.path.join(d, "shaky1.mp4")
+        src2 = os.path.join(d, "shaky2.mp4")
+        ffmpeg_bin = os.environ.get("FFMPEG", "ffmpeg")
+
+        for s in (src1, src2):
+            subprocess.run([
+                ffmpeg_bin, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1.0",
+                "-vf", "crop=280:200:20+15*sin(n/2):20+10*cos(n/3)", "-pix_fmt", "yuv420p", s
+            ], check=True, capture_output=True)
+
+        results = run_benchmark(
+            inputs=[src1, src2],
+            preset_ids=["handheld", "mild"],
+            out_dir=d,
+            duration=1.0,
+            downscale=False,
+            workers=2
+        )
+        self.assertEqual(len(results), 4)
+        for r in results:
+            self.assertTrue(os.path.exists(os.path.join(d, r["stabilized_file"])))
+            self.assertTrue(os.path.exists(os.path.join(d, r["comparison_file"])))
+        self.assertTrue(os.path.exists(os.path.join(d, "benchmark_results.json")))
+        self.assertTrue(os.path.exists(os.path.join(d, "comparison_viewer.html")))
 
 
 if __name__ == "__main__":

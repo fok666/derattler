@@ -3,9 +3,15 @@
 benchmark_presets.py - Apply vidstab configurations to video segments and produce
 labeled side-by-side comparison videos and an interactive HTML report.
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, concurrent.futures, json, os, subprocess, sys, threading, time
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_PRINT_LOCK = threading.Lock()
+
+
+def _log_thread(msg):
+    with _PRINT_LOCK:
+        print(msg, flush=True)
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 PRESETS_FILE = os.path.join(ROOT_DIR, "presets.json")
 
@@ -402,23 +408,94 @@ renderMatrix();
     return html_file
 
 
+def run_benchmark(inputs, preset_ids=None, out_dir=None, duration=None, downscale=True, workers=None):
+    if out_dir is None:
+        out_dir = os.path.join(ROOT_DIR, "tests", "comparisons")
+    os.makedirs(out_dir, exist_ok=True)
+    all_presets = load_presets()
+    if not preset_ids:
+        preset_ids = list(all_presets.keys())
+
+    if workers is None:
+        workers = min(4, os.cpu_count() or 1)
+    workers = max(1, int(workers))
+
+    tasks = []
+    for inp in inputs:
+        for pid in preset_ids:
+            tasks.append((inp, pid, all_presets[pid]))
+
+    total_runs = len(tasks)
+    _log_thread(f"Starting benchmark: {len(inputs)} segment(s) x {len(preset_ids)} preset(s) = {total_runs} combinations using {workers} parallel worker(s).")
+
+    completed_count = 0
+    t_start = time.monotonic()
+
+    def _worker_task(item):
+        nonlocal completed_count
+        inp, pid, p_data = item
+        base = os.path.basename(inp)
+        _log_thread(f" [->] Starting {base} with {p_data.get('label', pid)}...")
+        res = process_preset(inp, pid, p_data, out_dir, duration=duration, downscale=downscale)
+        with _PRINT_LOCK:
+            completed_count += 1
+            cur = completed_count
+        _log_thread(f" [{cur}/{total_runs}] Done {base} with {p_data.get('label', pid)} in {res['total_time_s']}s (detect: {res['time_detect_s']}s, transform: {res['time_transform_s']}s, comp: {res['time_comparison_s']}s)")
+        return res
+
+    results_map = {}
+    if workers > 1 and len(tasks) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            future_to_task = {executor.submit(_worker_task, task): task for task in tasks}
+            for future in concurrent.futures.as_completed(future_to_task):
+                task = future_to_task[future]
+                res = future.result()
+                results_map[(task[0], task[1])] = res
+    else:
+        for task in tasks:
+            res = _worker_task(task)
+            results_map[(task[0], task[1])] = res
+
+    # Keep deterministic order matching input task sequence
+    results = [results_map[(t[0], t[1])] for t in tasks]
+
+    # Save results JSON
+    results_path = os.path.join(out_dir, "benchmark_results.json")
+    with open(results_path, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2)
+
+    # Generate HTML viewer
+    html_path = generate_html_viewer(results, out_dir)
+    elapsed_total = round(time.monotonic() - t_start, 1)
+
+    _log_thread(f"\n=======================================================")
+    _log_thread(f"Benchmark finished in {elapsed_total} s across {workers} parallel worker(s).")
+    _log_thread(f"Results JSON: {results_path}")
+    _log_thread(f"Interactive HTML Comparison Viewer: {html_path}")
+    _log_thread(f"=======================================================")
+
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run vidstab presets benchmark on segments.")
-    parser.add_argument("--inputs", nargs="+", help="Input video files (defaults to representative 000 segments)")
+    parser.add_argument("--inputs", nargs="+", help="Input video files (defaults to representative 003 segments)")
     parser.add_argument("--presets", nargs="+", help="Specific preset IDs to benchmark (default: all)")
     parser.add_argument("--duration", type=float, default=None, help="Limit to N seconds per clip (default: full segment)")
     parser.add_argument("--out-dir", default=os.path.join(ROOT_DIR, "tests", "comparisons"), help="Output directory")
     parser.add_argument("--no-downscale", action="store_true", help="Disable 1080p downscaling (warning: raw 4K is extremely slow)")
+    parser.add_argument("--workers", "-w", type=int, default=min(4, os.cpu_count() or 1), help="Number of parallel encoding workers (default: min(4, CPU cores))")
     args = parser.parse_args()
 
-    os.makedirs(args.out_dir, exist_ok=True)
     all_presets = load_presets()
 
     inputs = args.inputs
     if not inputs:
         inputs = [
             os.path.join(ROOT_DIR, "tests", "VID_20260906_164424_000.mp4"),
-            os.path.join(ROOT_DIR, "tests", "VID_20260918_160116_000.mp4")
+            os.path.join(ROOT_DIR, "tests", "VID_20260918_160116_000.mp4"),
+            os.path.join(ROOT_DIR, "tests", "VID_20260906_164424_002.mp4"),
+            os.path.join(ROOT_DIR, "tests", "VID_20260918_160116_002.mp4")
         ]
 
     for inp in inputs:
@@ -432,40 +509,14 @@ def main():
             print(f"Error: preset '{pid}' not in presets.json", file=sys.stderr)
             sys.exit(1)
 
-    results = []
-    total_runs = len(inputs) * len(target_preset_ids)
-    print(f"Starting benchmark: {len(inputs)} segment(s) x {len(target_preset_ids)} preset(s) = {total_runs} combinations.")
-    count = 0
-    t_start = time.monotonic()
-
-    for inp in inputs:
-        base = os.path.basename(inp)
-        for pid in target_preset_ids:
-            count += 1
-            p_data = all_presets[pid]
-            print(f"[{count}/{total_runs}] Processing {base} with {p_data.get('label', pid)}...", flush=True)
-            res = process_preset(
-                inp, pid, p_data, args.out_dir,
-                duration=args.duration,
-                downscale=not args.no_downscale
-            )
-            results.append(res)
-            print(f"       -> Done in {res['total_time_s']}s (detect: {res['time_detect_s']}s, transform: {res['time_transform_s']}s, comp: {res['time_comparison_s']}s)")
-
-    # Save results JSON
-    results_path = os.path.join(args.out_dir, "benchmark_results.json")
-    with open(results_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
-
-    # Generate HTML viewer
-    html_path = generate_html_viewer(results, args.out_dir)
-    elapsed_total = round(time.monotonic() - t_start, 1)
-
-    print(f"\n=======================================================")
-    print(f"Benchmark finished in {elapsed_total} s.")
-    print(f"Results JSON: {results_path}")
-    print(f"Interactive HTML Comparison Viewer: {html_path}")
-    print(f"=======================================================")
+    run_benchmark(
+        inputs=inputs,
+        preset_ids=target_preset_ids,
+        out_dir=args.out_dir,
+        duration=args.duration,
+        downscale=not args.no_downscale,
+        workers=args.workers
+    )
 
 
 if __name__ == "__main__":
