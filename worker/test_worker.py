@@ -59,21 +59,56 @@ class VidstabFilterTest(unittest.TestCase):
         self.assertIn(":tripod=1:", trf)
 
 
+import unittest.mock
+
+
 class UserDataTest(unittest.TestCase):
-    def test_user_data_renders_job_and_guards(self):
+    def test_user_data_renders_queue_url_and_guards(self):
         import handler
-        ud = handler.USER_DATA.format(bucket="b", key="long/20260908-000000-abcd/x.mp4", job="20260908-000000-abcd",
-                                      code_key="code/worker.zip", region="eu-west-1", cw_param="/derattler/cwagent-config")
+        ud = handler.USER_DATA.format(
+            bucket="b", queue_url="https://sqs.eu-west-1.amazonaws.com/123/derattler-jobs",
+            code_key="code/worker.zip", region="eu-west-1", cw_param="/derattler/cwagent-config"
+        )
         self.assertTrue(ud.startswith("#!/bin/bash"))
-        for needle in ("s3://$B/code/worker.zip", 'K="long/20260908-000000-abcd/x.mp4"', "O=out/20260908-000000-abcd",
-                       "timeout 6h", "shutdown -h now", "$O/started", "AWS_DEFAULT_REGION=eu-west-1",
-                       "python3 handler.py ", "ssm:/derattler/cwagent-config", "tr '\\r' '\\n'",
-                       "Metadata.vidstab", '"$VS"'):
+        for needle in (
+            "s3://$B/code/worker.zip",
+            "sqs_worker.py",
+            "https://sqs.eu-west-1.amazonaws.com/123/derattler-jobs",
+            "shutdown -h now",
+            "ssm:/derattler/cwagent-config",
+        ):
             self.assertIn(needle, ud)
-        for line in ud.splitlines():  # progress bars flooded the console log; only the silenced heartbeat may skip the flag
+        for line in ud.splitlines():
             if "aws s3 cp" in line and ">/dev/null" not in line:
                 self.assertIn("--no-progress", line, line)
         self.assertEqual(subprocess.run(["bash", "-n"], input=ud, text=True, capture_output=True).returncode, 0, "bash syntax")
 
+
+class EnqueueTest(unittest.TestCase):
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_enqueue_sends_sqs_message(self, mock_boto3):
+        import handler, json
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": []}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "1"}}
+        mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-test"}]}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        handler.enqueue_and_ensure("mybucket", "long/job1/v.mp4", "job1")
+        mock_sqs.send_message.assert_called_once()
+        body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
+        self.assertEqual(body["job_id"], "job1")
+        self.assertEqual(body["bucket"], "mybucket")
+
+
 if __name__ == "__main__":
     unittest.main()
+

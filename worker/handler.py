@@ -1,5 +1,9 @@
 """S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
 import json, os, shutil, subprocess, time, urllib.parse
+try:
+    import boto3
+except ImportError:
+    boto3 = None
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg")) else (shutil.which("ffmpeg") or "ffmpeg"))
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
@@ -73,70 +77,102 @@ def _log(msg):
     print(f"[{time.strftime('%H:%M:%SZ', time.gmtime())}] derattler: {msg}", flush=True)
 
 
-# ---- long jobs: one-shot spot instance running this same file ----
-# Everything this script prints goes to /var/log/cloud-init-output.log, which the CloudWatch
-# agent ships to the log group in {cw_param}, one stream per instance id.
+# ---- long jobs: SQS-driven concurrent spot instances ----
+# USER_DATA is now a minimal boot script; job-specific logic lives in sqs_worker.py.
 USER_DATA = r"""#!/bin/bash
-# derattler long-job worker. Runs once; the instance terminates on shutdown (InstanceInitiatedShutdownBehavior=terminate).
+# derattler SQS worker. Polls the queue until idle; the instance terminates on shutdown.
 log(){{ echo "[$(date -u +%H:%M:%SZ)] derattler: $*"; }}
-trap 'log "shutting down"; sleep 10; shutdown -h now' EXIT  # sleep: let the CloudWatch agent flush the last lines
+trap 'log "shutting down"; sleep 10; shutdown -h now' EXIT
 export AWS_DEFAULT_REGION={region}
-B={bucket}; K="{key}"; O=out/{job}; T0=$SECONDS
+B={bucket}
 cd /tmp || exit 1
-log "job {job} starting"
+log "starting SQS worker"
 dnf install -y -q amazon-cloudwatch-agent >/dev/null 2>&1 &&
   amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c ssm:{cw_param} >/dev/null ||
   log "no CloudWatch agent; this log stays in /var/log/cloud-init-output.log"
 aws s3 cp --no-progress s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . && chmod +x ffmpeg
-touch hb; aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1
-(while true; do aws s3 cp hb s3://$B/$O/heartbeat >/dev/null 2>&1; sleep 60; done) &
-IN=in.${{K##*.}}
-log "downloading s3://$B/$K"
-aws s3 cp --no-progress "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp --no-progress err.txt s3://$B/$O/error.txt; exit 1; }}
-log "input $(du -h "$IN" | cut -f1) in $((SECONDS-T0)) s; ffmpeg progress follows every 30 s"
-DS=$(aws s3api head-object --bucket $B --key "$K" --query Metadata.downscale --output text 2>/dev/null)
-VS=$(aws s3api head-object --bucket $B --key "$K" --query Metadata.vidstab --output text 2>/dev/null)
-touch ffmpeg.log; (tail -F -n +1 ffmpeg.log 2>/dev/null | tr '\r' '\n') &
-FF_LOG=/tmp/ffmpeg.log timeout 6h python3 handler.py "$IN" stabilized.mp4 preview.mp4 21600 "$DS" "$VS" 2> err.txt
-rc=$?
-if [ $rc -eq 0 ]; then
-  log "uploading results"
-  aws s3 cp --no-progress stabilized.mp4 s3://$B/$O/stabilized.mp4 --content-type video/mp4
-  aws s3 cp --no-progress preview.mp4 s3://$B/$O/preview.mp4 --content-type video/mp4
-  log "done in $((SECONDS-T0)) s"
-else
-  [ $rc -eq 124 ] && echo "timed out after 6 h" >> err.txt
-  log "failed (rc=$rc) after $((SECONDS-T0)) s: $(tail -c 300 err.txt)"
-  tail -c 4000 err.txt | aws s3 cp --no-progress - s3://$B/$O/error.txt
-fi
+export FFMPEG=/tmp/ffmpeg
+export FF_LOG=/tmp/ffmpeg.log
+log "starting sqs_worker.py"
+python3 sqs_worker.py "{queue_url}" "$B" "{region}"
+log "sqs_worker.py exited"
 """
 
 
-def launch(bucket, key, job):
-    """Start a one-shot spot instance for a long job; fall back to on-demand once if spot has no capacity."""
-    import boto3
+def launch(queue_url):
+    """Start a spot instance running the SQS worker daemon; fall back to on-demand once."""
     ec2 = boto3.client("ec2")
+    import secrets
+    tag_id = secrets.token_hex(2)
     params = dict(
         ImageId="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
         InstanceType=os.environ["INSTANCE_TYPE"], MinCount=1, MaxCount=1,
-        UserData=USER_DATA.format(bucket=bucket, key=key, job=job, code_key=os.environ["CODE_KEY"],
-                                  region=os.environ["AWS_REGION"], cw_param=os.environ["CW_CONFIG_PARAM"]),
+        UserData=USER_DATA.format(
+            bucket=os.environ.get("BUCKET", ""),
+            queue_url=queue_url,
+            code_key=os.environ["CODE_KEY"],
+            region=os.environ["AWS_REGION"],
+            cw_param=os.environ["CW_CONFIG_PARAM"],
+        ),
         IamInstanceProfile={"Arn": os.environ["INSTANCE_PROFILE_ARN"]},
         SecurityGroupIds=[os.environ["SECURITY_GROUP_ID"]],
         InstanceInitiatedShutdownBehavior="terminate",
         MetadataOptions={"HttpTokens": "required"},
         BlockDeviceMappings=[{"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 30, "VolumeType": "gp3", "DeleteOnTermination": True}}],
-        TagSpecifications=[{"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": f"derattler-{job}"}, {"Key": "derattler-job", "Value": job}]}],
+        TagSpecifications=[{"ResourceType": "instance", "Tags": [
+            {"Key": "Name", "Value": f"derattler-worker-{tag_id}"},
+            {"Key": "derattler-role", "Value": "worker"},
+        ]}],
     )
     try:
         r = ec2.run_instances(**params, InstanceMarketOptions={"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time", "InstanceInterruptionBehavior": "terminate"}})
     except ec2.exceptions.ClientError as e:
-        # ponytail: any spot ClientError falls back to on-demand once; narrow to specific codes when one shows up in error.txt
-        _log(f"job {job}: spot launch failed ({e.response['Error']['Code']}), falling back to on-demand")
+        _log(f"spot launch failed ({e.response['Error']['Code']}), falling back to on-demand")
         r = ec2.run_instances(**params)
     iid = r["Instances"][0]["InstanceId"]
-    _log(f"job {job}: {iid} ({os.environ['INSTANCE_TYPE']}) launched -- "
+    _log(f"worker {iid} ({os.environ['INSTANCE_TYPE']}) launched -- "
          f"aws logs tail {os.environ['LOG_GROUP']} --log-stream-names {iid} --follow")
+
+
+def ensure_workers(queue_url):
+    """Check active worker instances vs queue depth; launch a new instance if needed."""
+    ec2 = boto3.client("ec2")
+    sqs = boto3.client("sqs")
+    max_instances = int(os.environ.get("MAX_INSTANCES", "3"))
+
+    # Count running/pending worker instances and their vCPUs
+    resp = ec2.describe_instances(Filters=[
+        {"Name": "tag:derattler-role", "Values": ["worker"]},
+        {"Name": "instance-state-name", "Values": ["pending", "running"]},
+    ])
+    instances = [i for r in resp["Reservations"] for i in r["Instances"]]
+    active_vcpus = sum(i.get("CpuOptions", {}).get("CoreCount", 1) * i.get("CpuOptions", {}).get("ThreadsPerCore", 1) for i in instances)
+    instance_count = len(instances)
+
+    # Check queue depth
+    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["ApproximateNumberOfMessagesVisible"])
+    pending = int(attrs["Attributes"].get("ApproximateNumberOfMessagesVisible", "0"))
+
+    _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs), {pending} pending jobs, max {max_instances}")
+    if pending > active_vcpus and instance_count < max_instances:
+        _log("launching new worker instance")
+        launch(queue_url)
+
+
+def enqueue_and_ensure(bucket, key, job):
+    """Enqueue a long job to SQS and ensure enough EC2 capacity is running."""
+    queue_url = os.environ["QUEUE_URL"]
+    sqs = boto3.client("sqs")
+    sqs.send_message(
+        QueueUrl=queue_url,
+        MessageBody=json.dumps({"bucket": bucket, "key": key, "job_id": job}),
+    )
+    _log(f"job {job}: enqueued to SQS")
+    try:
+        ensure_workers(queue_url)
+    except Exception as e:
+        _log(f"ensure_workers failed: {e}")
+
 
 
 def _run(name, cmd, timeout):
@@ -182,12 +218,12 @@ def handler(event, context):
     outp = f"out/{job}/"
     _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> {'spot instance' if prefix == 'long' else 'this Lambda'}")
     s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")
-    if prefix == "long":  # too long for Lambda: hand it to a spot instance and return
+    if prefix == "long":  # too long for Lambda: enqueue to SQS, ensure EC2 workers are running
         try:
-            launch(bucket, key, job)
+            enqueue_and_ensure(bucket, key, job)
         except Exception as e:
-            _log(f"job {job}: launch failed: {e}")
-            s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not start the spot instance: {e}".encode()[:4000])
+            _log(f"job {job}: enqueue failed: {e}")
+            s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not enqueue the job: {e}".encode()[:4000])
         return
     work = f"/tmp/{job}"
     os.makedirs(work, exist_ok=True)
