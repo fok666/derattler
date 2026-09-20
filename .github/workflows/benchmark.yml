@@ -6,7 +6,7 @@ on:
       duration:
         description: "Duration (seconds) per segment (e.g. 10.0 or 0 for full length)"
         required: true
-        default: "10.0"
+        default: "15.0"
         type: string
       workers:
         description: "Parallel worker processes on EC2 instance"
@@ -31,7 +31,7 @@ on:
       segments:
         description: "Test video segments to evaluate (space-separated, or 'all')"
         required: true
-        default: "all"
+        default: "003"
         type: string
 
 permissions:
@@ -40,7 +40,7 @@ permissions:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-1' }}
-  BENCHMARK_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN || vars.AWS_ROLE_ARN }}
+  BENCHMARK_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN || vars.AWS_ROLE_ARN || 'arn:aws:iam::511637446646:role/derattler-github-benchmark' }}
   LAMBDA_NAME: ${{ vars.BENCHMARK_LAMBDA_NAME || 'derattler-benchmark' }}
 
 jobs:
@@ -80,6 +80,11 @@ jobs:
 
           cat response.json
           echo ""
+
+          if jq -e '.errorMessage' response.json >/dev/null 2>&1; then
+            echo "::error::Lambda invocation threw exception: $(cat response.json)"
+            exit 1
+          fi
 
           STATUS=$(jq -r '.statusCode // 200' response.json)
           if [ "$STATUS" -ne 200 ]; then
