@@ -1,0 +1,126 @@
+name: Benchmark Vidstab Presets
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Duration (seconds) per segment (e.g. 10.0 or 0 for full length)"
+        required: true
+        default: "10.0"
+        type: string
+      workers:
+        description: "Parallel worker processes on EC2 instance"
+        required: true
+        default: "4"
+        type: string
+      instance_type:
+        description: "EC2 Spot Instance Type"
+        required: true
+        default: "c7a.large"
+        type: choice
+        options:
+          - "c7a.large"
+          - "c7a.xlarge"
+          - "c7a.2xlarge"
+          - "c7i.large"
+      presets:
+        description: "Presets to evaluate (space-separated, or 'all')"
+        required: true
+        default: "all"
+        type: string
+      segments:
+        description: "Test video segments to evaluate (space-separated, or 'all')"
+        required: true
+        default: "all"
+        type: string
+
+permissions:
+  id-token: write # required for AWS OIDC federation
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'eu-west-1' }}
+  BENCHMARK_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN || vars.AWS_ROLE_ARN }}
+  LAMBDA_NAME: ${{ vars.BENCHMARK_LAMBDA_NAME || 'derattler-benchmark' }}
+
+jobs:
+  run-benchmark:
+    name: Launch Spot Benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BENCHMARK_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Invoke Benchmark Lambda
+        id: invoke
+        run: |
+          PAYLOAD=$(cat <<EOF
+          {
+            "duration": "${{ inputs.duration }}",
+            "workers": "${{ inputs.workers }}",
+            "instance_type": "${{ inputs.instance_type }}",
+            "presets": "${{ inputs.presets }}",
+            "segments": "${{ inputs.segments }}"
+          }
+          EOF
+          )
+
+          echo "Invoking Lambda ${{ env.LAMBDA_NAME }} with payload: $PAYLOAD"
+          aws lambda invoke \
+            --function-name "${{ env.LAMBDA_NAME }}" \
+            --cli-binary-format raw-in-base64-out \
+            --payload "$PAYLOAD" \
+            response.json
+
+          cat response.json
+          echo ""
+
+          STATUS=$(jq -r '.statusCode // 200' response.json)
+          if [ "$STATUS" -ne 200 ]; then
+            echo "::error::Lambda invocation returned error status $STATUS: $(cat response.json)"
+            exit 1
+          fi
+
+          RUN_ID=$(jq -r '.body.run_id // empty' response.json)
+          INSTANCE_ID=$(jq -r '.body.instance_id // empty' response.json)
+          RESULTS_URL=$(jq -r '.body.results_url // empty' response.json)
+          SPOT_PRICE=$(jq -r '.body.spot_price_usd_hr // "market"' response.json)
+          LOG_GROUP=$(jq -r '.body.log_group // "/derattler/benchmark"' response.json)
+
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "instance_id=$INSTANCE_ID" >> "$GITHUB_OUTPUT"
+          echo "results_url=$RESULTS_URL" >> "$GITHUB_OUTPUT"
+          echo "spot_price=$SPOT_PRICE" >> "$GITHUB_OUTPUT"
+          echo "log_group=$LOG_GROUP" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Summary to Step Output
+        run: |
+          cat <<EOF >> $GITHUB_STEP_SUMMARY
+          ## 🚀 Vidstab Spot Benchmark Launched
+
+          | Parameter | Value |
+          |---|---|
+          | **Run ID** | \`${{ steps.invoke.outputs.run_id }}\` |
+          | **Spot Instance** | \`${{ steps.invoke.outputs.instance_id }}\` (\`${{ inputs.instance_type }}\` @ \${{ steps.invoke.outputs.spot_price }}/hr) |
+          | **Workers** | \`${{ inputs.workers }}\` processes |
+          | **Segment Duration** | \`${{ inputs.duration }}\` seconds |
+          | **Presets** | \`${{ inputs.presets }}\` |
+          | **Segments** | \`${{ inputs.segments }}\` |
+          | **CloudWatch Log Group** | \`${{ steps.invoke.outputs.log_group }}\` |
+
+          ### 📊 Results Matrix
+          Once processing completes, the interactive comparison matrix will be available at:
+          👉 **[${{ steps.invoke.outputs.results_url }}](${{ steps.invoke.outputs.results_url }})**
+
+          ### 📡 Live Log Streaming
+          Stream live benchmark progress from your terminal:
+          \`\`\`bash
+          aws logs tail "${{ steps.invoke.outputs.log_group }}" --log-stream-name-prefix "${{ steps.invoke.outputs.instance_id }}" --since 10m --follow
+          \`\`\`
+          EOF
