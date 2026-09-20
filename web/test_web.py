@@ -1,4 +1,5 @@
 import datetime as dt, json, os, unittest
+from unittest.mock import MagicMock, patch
 
 os.environ.update(BUCKET="test-bucket", APP_TOKEN="secret", AWS_DEFAULT_REGION="eu-west-1",
                   AWS_ACCESS_KEY_ID="AKIATEST", AWS_SECRET_ACCESS_KEY="testsecret")
@@ -93,6 +94,53 @@ class DeriveTest(unittest.TestCase):
         self.assertIn("stopped reporting", err)
 
 
+class TimestampAndCostEstimationTest(unittest.TestCase):
+    def test_parse_created_at(self):
+        self.assertEqual(handler.parse_created_at("20260908-111049-acda"), "2026-09-08T11:10:49Z")
+        self.assertIsNone(handler.parse_created_at("invalid-id"))
+        self.assertIsNone(handler.parse_created_at(None))
+
+    def test_estimate_job_lambda(self):
+        dur, cost = handler.estimate_job("lambda", duration_s=22, width=1080, height=1920)
+        self.assertEqual(dur, 190)
+        self.assertAlmostEqual(cost, 0.0317, places=4)
+
+    def test_estimate_job_ec2(self):
+        dur, cost = handler.estimate_job("ec2", duration_s=22, width=1080, height=1920)
+        self.assertEqual(dur, 120)
+        self.assertAlmostEqual(cost, 0.0016, places=4)
+
+        dur_long, cost_long = handler.estimate_job("ec2", duration_s=600, width=1080, height=1920)
+        self.assertEqual(dur_long, 1954)
+        self.assertAlmostEqual(cost_long, 0.0255, places=4)
+
+    def test_estimate_job_downscale_4k(self):
+        dur_raw, _ = handler.estimate_job("lambda", duration_s=20, width=3840, height=2160, downscale=False)
+        dur_ds, _ = handler.estimate_job("lambda", duration_s=20, width=3840, height=2160, downscale=True)
+        self.assertLess(dur_ds, dur_raw)
+
+    def test_calculate_actual_done(self):
+        out = {"started": ago(3), "stabilized.mp4": ago(0)}
+        dur_l, cost_l = handler.calculate_actual("lambda", out, NOW)
+        self.assertEqual(dur_l, 180)
+        self.assertAlmostEqual(cost_l, 180 * 0.000166667, places=4)
+
+        dur_e, cost_e = handler.calculate_actual("ec2", out, NOW)
+        self.assertEqual(dur_e, 180)
+        self.assertAlmostEqual(cost_e, (180 + 50) * (0.047 / 3600), places=4)
+
+    def test_calculate_actual_processing_and_queued(self):
+        out_proc = {"started": ago(1)}
+        dur, cost = handler.calculate_actual("lambda", out_proc, NOW)
+        self.assertEqual(dur, 60)
+        self.assertAlmostEqual(cost, 60 * 0.000166667, places=4)
+
+        out_queued = {}
+        dur_q, cost_q = handler.calculate_actual("lambda", out_queued, NOW)
+        self.assertIsNone(dur_q)
+        self.assertIsNone(cost_q)
+
+
 def event(method, path, auth=None):
     return {"rawPath": path, "requestContext": {"http": {"method": method}},
             "headers": {"authorization": auth} if auth else {}}
@@ -120,6 +168,83 @@ class CreateJobTest(unittest.TestCase):
         self.assertTrue(handler.create_job("a b.mp4", "ec2")["fields"]["key"].startswith("long/"))
         self.assertTrue(handler.create_job("a b.mp4", "lambda")["fields"]["key"].startswith("in/"))
         self.assertTrue(handler.create_job("a b.mp4", None)["fields"]["key"].endswith("/a_b.mp4"))
+
+    @patch.object(handler.s3, "put_object")
+    def test_create_job_saves_metadata_marker(self, mock_put):
+        job = handler.create_job("a.mp4", "lambda", duration=22, width=1080, height=1920, downscale=False)
+        mock_put.assert_called_once()
+        key = mock_put.call_args[1]["Key"]
+        self.assertTrue(key.startswith(f"out/{job['id']}/meta_22s_1080x1920"))
+
+    @patch.object(handler.s3, "put_object")
+    def test_create_job_saves_downscale_in_metadata_marker(self, mock_put):
+        job = handler.create_job("a.mp4", "lambda", duration=20, width=3840, height=2160, downscale=True)
+        key = mock_put.call_args[1]["Key"]
+        self.assertTrue(key.endswith("_ds"))
+
+
+class ListJobsTest(unittest.TestCase):
+    @patch.object(handler.s3, "get_paginator")
+    def test_list_jobs_returns_timestamps_and_cost_estimates(self, mock_paginator):
+        job_id = "20260908-111049-acda"
+        mock_page = {
+            "Contents": [
+                {"Key": f"in/{job_id}/myvideo.mp4", "Size": 50000000, "LastModified": NOW},
+                {"Key": f"out/{job_id}/meta_22s_1080x1920", "LastModified": NOW},
+                {"Key": f"out/{job_id}/started", "LastModified": ago(3)},
+                {"Key": f"out/{job_id}/stabilized.mp4", "LastModified": ago(0)},
+                {"Key": f"out/{job_id}/preview.mp4", "LastModified": ago(0)},
+            ]
+        }
+        paginator_instance = MagicMock()
+        paginator_instance.paginate.return_value = [mock_page]
+        mock_paginator.return_value = paginator_instance
+
+        with patch.object(handler, "_presign", return_value="https://example.com/dl"):
+            jobs = handler.list_jobs()
+
+        self.assertEqual(len(jobs), 1)
+        j = jobs[0]
+        self.assertEqual(j["id"], job_id)
+        self.assertEqual(j["name"], "myvideo.mp4")
+        self.assertEqual(j["status"], "done")
+        self.assertEqual(j["created_at"], "2026-09-08T11:10:49Z")
+        self.assertEqual(j["estimated_duration_s"], 190)
+        self.assertAlmostEqual(j["estimated_cost_usd"], 0.0317, places=4)
+        self.assertEqual(j["actual_duration_s"], 180)
+        self.assertAlmostEqual(j["actual_cost_usd"], 180 * 0.000166667, places=4)
+
+    @patch.object(handler.s3, "get_paginator")
+    def test_list_jobs_fallback_without_metadata(self, mock_paginator):
+        job_id = "20260908-111049-acda"
+        mock_page = {
+            "Contents": [
+                {"Key": f"in/{job_id}/myvideo.mp4", "Size": 20000000, "LastModified": NOW},
+            ]
+        }
+        paginator_instance = MagicMock()
+        paginator_instance.paginate.return_value = [mock_page]
+        mock_paginator.return_value = paginator_instance
+
+        jobs = handler.list_jobs()
+        self.assertEqual(len(jobs), 1)
+        j = jobs[0]
+        self.assertEqual(j["status"], "queued")
+        self.assertEqual(j["created_at"], "2026-09-08T11:10:49Z")
+        self.assertGreater(j["estimated_duration_s"], 0)
+        self.assertGreater(j["estimated_cost_usd"], 0)
+        self.assertIsNone(j["actual_duration_s"])
+        self.assertIsNone(j["actual_cost_usd"])
+
+    def test_post_jobs_with_video_metadata(self):
+        body = json.dumps({"filename": "a.mp4", "duration": 22, "width": 1080, "height": 1920})
+        with patch.object(handler.s3, "put_object"):
+            r = handler.handler({"rawPath": "/jobs", "requestContext": {"http": {"method": "POST"}},
+                                 "headers": {"authorization": "Bearer secret"}, "body": body}, None)
+        self.assertEqual(r["statusCode"], 200)
+        res = json.loads(r["body"])
+        self.assertIn("id", res)
+        self.assertEqual(res["backend"], "lambda")
 
 
 if __name__ == "__main__":

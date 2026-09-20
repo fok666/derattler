@@ -12,6 +12,9 @@
   progress{width:100%;height:8px}
   .badge{padding:.1em .7em;border-radius:1em;font-size:.85em;background:#eee}
   .done{background:#d9f2dd}.failed{background:#f8d7da}.processing,.queued{background:#fff3cd}
+  .cost-badge{background:#eaf2fe;color:#185abc;font-weight:500;font-variant-numeric:tabular-nums}
+  .time-badge{color:#666}
+  .dur-badge{color:#444}
   .id{color:#999;font-size:.85em}
   video{width:100%;max-height:360px;background:#000;border-radius:6px;margin-top:.6rem}
   pre{white-space:pre-wrap;color:#a33;font-size:.85em;margin:.5rem 0 0}
@@ -151,26 +154,90 @@ $('#forget').onclick = e => { e.preventDefault(); localStorage.removeItem('token
 
 // Lambda fits ≈ 200 megapixel·seconds (measured 193 s for 22 s × 1080×1920); 140 leaves a 30 % margin.
 const LAMBDA_BUDGET_MPS = 140;
+let currentVideoMeta = null;
+
+function fmtDuration(s) {
+  if (s == null || isNaN(s)) return '';
+  s = Math.round(s);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
+
+function fmtCost(usd) {
+  if (usd == null || isNaN(usd)) return '';
+  if (usd < 0.01) return '< $0.01';
+  return `$${usd.toFixed(usd < 0.1 ? 3 : 2)}`;
+}
+
+function fmtTimeAgo(isoString) {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  const now = new Date();
+  const diffSec = Math.max(0, Math.floor((now - d) / 1000));
+  if (diffSec < 45) return 'just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function estimateCompute(backend, duration, width, height, downscale) {
+  let effectiveMps;
+  if (downscale && (width >= 3840 || height >= 2160)) {
+    effectiveMps = (duration * (width * height + 1920 * 1080) / 2) / 1e6;
+  } else {
+    effectiveMps = (duration * width * height) / 1e6;
+  }
+  if (backend === 'ec2') {
+    const dur = Math.max(60, Math.round(50 + effectiveMps * 1.53));
+    const cost = dur * (0.047 / 3600);
+    return { dur, cost };
+  } else {
+    const dur = Math.max(5, Math.round(effectiveMps * 4.16));
+    const cost = dur * 0.000166667;
+    return { dur, cost };
+  }
+}
+
+function updateUploadEstimate() {
+  if (!currentVideoMeta) return;
+  const { duration, width, height } = currentVideoMeta;
+  const ds = !$('#dsWrap').hidden && $('#downscale').checked;
+  const backend = $('#long').checked ? 'ec2' : 'lambda';
+  const backendLabel = backend === 'ec2' ? 'spot EC2' : 'Lambda';
+  const est = estimateCompute(backend, duration, width, height, ds);
+  $('#msg').innerHTML = `${Math.round(duration)}s @ ${width}x${height} &rarr; <b>${backendLabel}</b> &middot; Est: ~${fmtDuration(est.dur)} &middot; Est. cost: ~${fmtCost(est.cost)}`;
+}
+
 $('#file').onchange = () => {
   const f = $('#file').files[0];
-  if (!f) return;
+  if (!f) { currentVideoMeta = null; $('#msg').textContent = ''; return; }
   const v = document.createElement('video');
   const url = URL.createObjectURL(f);
-  const decide = (mps, why) => {
-    $('#long').checked = mps == null || mps > LAMBDA_BUDGET_MPS;
-    $('#msg').textContent = why + ($('#long').checked ? ' → spot EC2' : ' → Lambda');
-    URL.revokeObjectURL(url);
-  };
   v.preload = 'metadata';
   v.onloadedmetadata = () => {
     const is4k = v.videoWidth >= 3840 || v.videoHeight >= 2160;
     $('#dsWrap').hidden = !is4k;
     $('#downscale').checked = is4k;
-    decide(v.duration * v.videoWidth * v.videoHeight / 1e6, `${Math.round(v.duration)} s @ ${v.videoWidth}x${v.videoHeight}`);
+    const mps = v.duration * v.videoWidth * v.videoHeight / 1e6;
+    $('#long').checked = mps > LAMBDA_BUDGET_MPS;
+    currentVideoMeta = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
+    updateUploadEstimate();
+    URL.revokeObjectURL(url);
   };
-  v.onerror = () => { $('#dsWrap').hidden = true; decide(null, 'could not read metadata'); };
+  v.onerror = () => {
+    $('#dsWrap').hidden = true;
+    currentVideoMeta = null;
+    $('#long').checked = true;
+    $('#msg').textContent = 'could not read metadata → spot EC2';
+    URL.revokeObjectURL(url);
+  };
   v.src = url;
 };
+
+$('#long').onchange = () => updateUploadEstimate();
+$('#downscale').onchange = () => updateUploadEstimate();
 
 const PRESETS = {
   handheld: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" },
@@ -260,12 +327,18 @@ $('#up').onclick = async () => {
   if (!f) return;
   $('#msg').textContent = '';
   try {
-    const job = await api('POST', '/jobs', {
+    const payload = {
       filename: f.name,
       backend: $('#long').checked ? 'ec2' : 'lambda',
       downscale: !$('#dsWrap').hidden && $('#downscale').checked,
       vidstab: getVidstabParams()
-    });
+    };
+    if (currentVideoMeta) {
+      payload.duration = currentVideoMeta.duration;
+      payload.width = currentVideoMeta.width;
+      payload.height = currentVideoMeta.height;
+    }
+    const job = await api('POST', '/jobs', payload);
     const fd = new FormData();
     for (const [k, v] of Object.entries(job.fields)) fd.append(k, v);
     fd.append('file', f);                       // S3 requires the file field last
@@ -278,11 +351,38 @@ $('#up').onclick = async () => {
       x.send(fd);
     });
     $('#file').value = '';
+    currentVideoMeta = null;
     $('#msg').textContent = 'uploaded, queued';
     refresh();
   } catch (e) { $('#msg').textContent = e.message; }
   finally { $('#prog').hidden = true; }
 };
+
+function getDurationBadge(j) {
+  if (j.status === 'done') {
+    const act = fmtDuration(j.actual_duration_s);
+    const est = j.estimated_duration_s ? ` (est. ~${fmtDuration(j.estimated_duration_s)})` : '';
+    return act ? `Took ${act}${est}` : (j.estimated_duration_s ? `Est. time: ~${fmtDuration(j.estimated_duration_s)}` : '');
+  }
+  if (j.status === 'processing') {
+    const elapsed = fmtDuration(j.actual_duration_s) || '0s';
+    const est = j.estimated_duration_s ? ` / ~${fmtDuration(j.estimated_duration_s)} est.` : '';
+    return `Processing: ${elapsed}${est}`;
+  }
+  if (j.status === 'failed') {
+    return j.actual_duration_s ? `Failed after ${fmtDuration(j.actual_duration_s)}` : 'Failed';
+  }
+  return j.estimated_duration_s ? `Est. time: ~${fmtDuration(j.estimated_duration_s)}` : '';
+}
+
+function getCostBadge(j) {
+  if (j.status === 'done') {
+    if (j.actual_cost_usd != null) return `Cost: ${fmtCost(j.actual_cost_usd)}`;
+    if (j.estimated_cost_usd != null) return `Cost: ~${fmtCost(j.estimated_cost_usd)}`;
+    return '';
+  }
+  return j.estimated_cost_usd != null ? `Est. cost: ~${fmtCost(j.estimated_cost_usd)}` : '';
+}
 
 function createCard(j) {
   const card = document.createElement('div');
@@ -291,9 +391,25 @@ function createCard(j) {
 
   const row = document.createElement('div');
   row.className = 'row';
+
+  let addedHtml = '';
+  if (j.created_at) {
+    const fullDate = new Date(j.created_at).toLocaleString();
+    addedHtml = `<span class="badge time-badge" title="${esc(fullDate)}">Added ${esc(fmtTimeAgo(j.created_at))}</span>`;
+  }
+
+  const durText = getDurationBadge(j);
+  const durHtml = durText ? `<span class="badge dur-badge">${esc(durText)}</span>` : '';
+
+  const costText = getCostBadge(j);
+  const costHtml = costText ? `<span class="badge cost-badge">${esc(costText)}</span>` : '';
+
   row.innerHTML = `<b>${esc(j.name)}</b>` +
     `<span class="badge status-badge ${esc(j.status)}">${esc(j.status)}</span>` +
     `<span class="badge">${esc(j.backend)}</span>` +
+    addedHtml +
+    durHtml +
+    costHtml +
     `<span class="id">${esc(j.id)}</span>` +
     (j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : '') +
     `<button class="right" data-del="${esc(j.id)}">Delete</button>`;
@@ -328,6 +444,51 @@ function updateCard(card, j) {
   if (statusBadge && (statusBadge.textContent !== j.status || !statusBadge.classList.contains(j.status))) {
     statusBadge.className = `badge status-badge ${esc(j.status)}`;
     statusBadge.textContent = j.status;
+  }
+
+  const idSpan = card.querySelector('.id');
+
+  let timeBadge = card.querySelector('.time-badge');
+  if (j.created_at) {
+    const fullDate = new Date(j.created_at).toLocaleString();
+    if (!timeBadge) {
+      timeBadge = document.createElement('span');
+      timeBadge.className = 'badge time-badge';
+      if (idSpan) idSpan.before(timeBadge);
+      else card.querySelector('.row').appendChild(timeBadge);
+    }
+    timeBadge.title = fullDate;
+    timeBadge.textContent = `Added ${fmtTimeAgo(j.created_at)}`;
+  } else if (timeBadge) {
+    timeBadge.remove();
+  }
+
+  const durText = getDurationBadge(j);
+  let durBadge = card.querySelector('.dur-badge');
+  if (durText) {
+    if (!durBadge) {
+      durBadge = document.createElement('span');
+      durBadge.className = 'badge dur-badge';
+      if (idSpan) idSpan.before(durBadge);
+      else card.querySelector('.row').appendChild(durBadge);
+    }
+    durBadge.textContent = durText;
+  } else if (durBadge) {
+    durBadge.remove();
+  }
+
+  const costText = getCostBadge(j);
+  let costBadge = card.querySelector('.cost-badge');
+  if (costText) {
+    if (!costBadge) {
+      costBadge = document.createElement('span');
+      costBadge.className = 'badge cost-badge';
+      if (idSpan) idSpan.before(costBadge);
+      else card.querySelector('.row').appendChild(costBadge);
+    }
+    costBadge.textContent = costText;
+  } else if (costBadge) {
+    costBadge.remove();
   }
 
   let downloadBtn = card.querySelector('a.btn');

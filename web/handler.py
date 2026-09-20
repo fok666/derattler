@@ -15,6 +15,60 @@ s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.a
 HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), encoding="utf-8").read()
 
 
+LAMBDA_RATE_PER_SEC = (10240 / 1024) * 0.0000166667  # 10 GB x86_64 Lambda
+EC2_SPOT_RATE_PER_SEC = 0.047 / 3600  # c7a.large spot rate
+EC2_BOOT_TIME_S = 50
+
+
+def parse_created_at(job_id):
+    if not job_id or not isinstance(job_id, str) or len(job_id) < 15:
+        return None
+    try:
+        t = dt.datetime.strptime(job_id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
+        return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:
+        return None
+
+
+def estimate_job(backend, duration_s=None, width=None, height=None, downscale=False, file_size=None):
+    if duration_s is not None and width is not None and height is not None:
+        if downscale and (width >= 3840 or height >= 2160):
+            effective_mps = (duration_s * (width * height + 1920 * 1080) / 2) / 1e6
+        else:
+            effective_mps = (duration_s * width * height) / 1e6
+    elif file_size:
+        dur = file_size / (1.875 * 1024 * 1024)
+        effective_mps = (dur * 1920 * 1080) / 1e6
+    else:
+        effective_mps = (30 * 1920 * 1080) / 1e6
+
+    if backend == "ec2":
+        est_duration_s = max(60, round(EC2_BOOT_TIME_S + effective_mps * 1.53))
+        est_cost_usd = round(est_duration_s * EC2_SPOT_RATE_PER_SEC, 4)
+    else:
+        est_duration_s = max(5, round(effective_mps * 4.16))
+        est_cost_usd = round(est_duration_s * LAMBDA_RATE_PER_SEC, 4)
+
+    return est_duration_s, est_cost_usd
+
+
+def calculate_actual(backend, out, now):
+    if "started" not in out:
+        return None, None
+    if "stabilized.mp4" in out:
+        dur = max(1, int((out["stabilized.mp4"] - out["started"]).total_seconds()))
+    elif "error.txt" in out:
+        dur = max(1, int((out["error.txt"] - out["started"]).total_seconds()))
+    else:
+        dur = max(0, int((now - out["started"]).total_seconds()))
+
+    if backend == "ec2":
+        cost = round((dur + EC2_BOOT_TIME_S) * EC2_SPOT_RATE_PER_SEC, 4)
+    else:
+        cost = round(dur * LAMBDA_RATE_PER_SEC, 4)
+    return dur, cost
+
+
 def derive(out, now):
     """out = {filename: LastModified} under out/{id}/. Returns (status, error_text_or_None). Pure."""
     if "error.txt" in out:
@@ -40,15 +94,45 @@ def list_jobs():
             p = o["Key"].split("/", 2)
             if len(p) != 3 or not JOB_ID.fullmatch(p[1]):
                 continue
-            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "lambda", "out": {}})
+            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "lambda", "out": {}, "meta": None, "size": 0})
             if p[0] in ("in", "long"):
                 j["name"], j["backend"] = p[2], "ec2" if p[0] == "long" else "lambda"
+                j["size"] = o.get("Size", 0)
             elif p[0] == "out":
                 j["out"][p[2]] = o["LastModified"]
+                if p[2].startswith("meta_"):
+                    m = re.match(r"meta_(\d+)s_(\d+)x(\d+)(_ds)?", p[2])
+                    if m:
+                        j["meta"] = {
+                            "duration": int(m.group(1)),
+                            "width": int(m.group(2)),
+                            "height": int(m.group(3)),
+                            "downscale": bool(m.group(4)),
+                        }
     result = []
     for j in sorted(jobs.values(), key=lambda j: j["id"], reverse=True):
         status, err = derive(j["out"], now)
-        r = {"id": j["id"], "name": j["name"], "backend": j["backend"], "status": status}
+        meta = j.get("meta") or {}
+        est_dur, est_cost = estimate_job(
+            j["backend"],
+            duration_s=meta.get("duration"),
+            width=meta.get("width"),
+            height=meta.get("height"),
+            downscale=meta.get("downscale", False),
+            file_size=j.get("size"),
+        )
+        act_dur, act_cost = calculate_actual(j["backend"], j["out"], now)
+        r = {
+            "id": j["id"],
+            "name": j["name"],
+            "backend": j["backend"],
+            "status": status,
+            "created_at": parse_created_at(j["id"]),
+            "estimated_duration_s": est_dur,
+            "estimated_cost_usd": est_cost,
+            "actual_duration_s": act_dur,
+            "actual_cost_usd": act_cost if status == "done" else None,
+        }
         if status == "failed":
             r["error"] = err or s3.get_object(Bucket=BUCKET, Key=f"out/{j['id']}/error.txt")["Body"].read().decode()[:4000]
         if status == "done":
@@ -114,7 +198,7 @@ def validate_vidstab(raw):
     return res
 
 
-def create_job(filename, backend=None, downscale=False, vidstab=None):
+def create_job(filename, backend=None, downscale=False, vidstab=None, duration=None, width=None, height=None):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
     prefix = "long" if backend == "ec2" else "in"  # long/ -> spot instance, in/ -> Lambda (see worker)
@@ -127,6 +211,17 @@ def create_job(filename, backend=None, downscale=False, vidstab=None):
     vs_json = json.dumps(validated_vs, separators=(',', ':'))
     fields["x-amz-meta-vidstab"] = vs_json
     conditions.append({"x-amz-meta-vidstab": vs_json})
+
+    if duration is not None and width is not None and height is not None:
+        try:
+            dur_int = max(1, int(round(float(duration))))
+            w_int, h_int = int(width), int(height)
+            ds_tag = "_ds" if downscale else ""
+            meta_key = f"out/{job_id}/meta_{dur_int}s_{w_int}x{h_int}{ds_tag}"
+            s3.put_object(Bucket=BUCKET, Key=meta_key, Body=b"")
+        except Exception:
+            pass
+
     post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}", Fields=fields,
                                       Conditions=conditions, ExpiresIn=URL_TTL)
     return {"id": job_id, "backend": "ec2" if prefix == "long" else "lambda", **post}
@@ -157,7 +252,9 @@ def handler(event, context):
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
         try:
             return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"),
-                                         bool(body.get("downscale")), body.get("vidstab")))
+                                         bool(body.get("downscale")), body.get("vidstab"),
+                                         duration=body.get("duration"), width=body.get("width"),
+                                         height=body.get("height")))
         except ValueError as e:
             return _resp(400, {"error": str(e)})
     m = re.fullmatch(r"/jobs/(\d{8}-\d{6}-[0-9a-f]{4})", path)
