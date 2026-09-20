@@ -99,10 +99,8 @@ def process_preset(input_file, preset_id, preset_data, out_dir, duration=None, d
     escaped_label = label_txt.replace(":", "\\:").replace("'", "\\'")
 
     comp_filter = (
-        f"[0:v]scale=-2:720,setsar=1,"
-        f"drawtext=text='ORIGINAL':fontcolor=white:fontsize=22:x=20:y=20:box=1:boxcolor=black@0.65[orig];"
-        f"[1:v]scale=-2:720,setsar=1,"
-        f"drawtext=text='{escaped_label}':fontcolor=white:fontsize=22:x=20:y=20:box=1:boxcolor=black@0.65[stab];"
+        f"[0:v]scale=-2:720,setsar=1[orig];"
+        f"[1:v]scale=-2:720,setsar=1[stab];"
         f"[orig][stab]hstack"
     )
 
