@@ -518,6 +518,9 @@ def main():
         sys.exit(1)
 
     target_preset_ids = args.presets or list(all_presets.keys())
+    if target_preset_ids == ["all"]:
+        target_preset_ids = list(all_presets.keys())
+    target_preset_ids = ["handheld" if p == "default" else p for p in target_preset_ids]
     for pid in target_preset_ids:
         if pid not in all_presets:
             print(f"Error: preset '{pid}' not in presets.json", file=sys.stderr)
