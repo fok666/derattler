@@ -23,6 +23,9 @@ on:
           - "c7a.xlarge"
           - "c7a.2xlarge"
           - "c7i.large"
+          - "r8a.large"
+          - "r8a.xlarge"
+          - "r8a.2xlarge"
       presets:
         description: "Presets to evaluate (space-separated, or 'all')"
         required: true
