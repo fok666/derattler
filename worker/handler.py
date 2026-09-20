@@ -88,7 +88,8 @@ dnf install -y -q amazon-cloudwatch-agent >/dev/null 2>&1 &&
   amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c ssm:{cw_param} >/dev/null ||
   log "no CloudWatch agent; this log stays in /var/log/cloud-init-output.log"
 aws s3 cp --no-progress s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . && chmod +x ffmpeg
-touch hb; (while true; do aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1; sleep 60; done) &
+touch hb; aws s3 cp hb s3://$B/$O/started >/dev/null 2>&1
+(while true; do aws s3 cp hb s3://$B/$O/heartbeat >/dev/null 2>&1; sleep 60; done) &
 IN=in.${{K##*.}}
 log "downloading s3://$B/$K"
 aws s3 cp --no-progress "s3://$B/$K" "$IN" || {{ echo "download failed: s3://$B/$K" > err.txt; aws s3 cp --no-progress err.txt s3://$B/$O/error.txt; exit 1; }}

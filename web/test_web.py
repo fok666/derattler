@@ -170,6 +170,21 @@ class TimestampAndCostEstimationTest(unittest.TestCase):
         self.assertIsNone(dur_q)
         self.assertIsNone(cost_q)
 
+    def test_calculate_actual_ec2_with_heartbeat(self):
+        # New worker pattern: started is written once (5 mins ago), heartbeat is updated every 60s (30s ago)
+        out = {"started": ago(5), "heartbeat": ago(0.5)}
+        dur, cost = handler.calculate_actual("ec2", out, NOW, job_id="20260908-115000-abcd")
+        self.assertEqual(dur, 300)
+        self.assertAlmostEqual(cost, (300 + 50) * (0.047 / 3600), places=4)
+
+    def test_calculate_actual_ec2_legacy_fallback_uses_created_time(self):
+        # Legacy worker pattern: started was overwritten 10s ago, but job was created 10 mins ago
+        out = {"started": ago(0.16)}  # ~10s ago
+        job_id = "20260908-115000-abcd"  # 10 minutes ago relative to NOW (12:00:00)
+        dur, cost = handler.calculate_actual("ec2", out, NOW, job_id=job_id)
+        self.assertEqual(dur, 600)
+        self.assertAlmostEqual(cost, (600 + 50) * (0.047 / 3600), places=4)
+
 
 def event(method, path, auth=None):
     return {"rawPath": path, "requestContext": {"http": {"method": method}},

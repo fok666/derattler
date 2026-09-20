@@ -19,14 +19,18 @@ EC2_SPOT_RATE_PER_SEC = 0.047 / 3600  # c7a.large spot rate
 EC2_BOOT_TIME_S = 50
 
 
-def parse_created_at(job_id):
+def parse_created_dt(job_id):
     if not job_id or not isinstance(job_id, str) or len(job_id) < 15:
         return None
     try:
-        t = dt.datetime.strptime(job_id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
-        return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dt.datetime.strptime(job_id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
     except Exception:
         return None
+
+
+def parse_created_at(job_id):
+    t = parse_created_dt(job_id)
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
 
 
 def estimate_job(backend, duration_s=None, width=None, height=None, downscale=False, file_size=None):
@@ -51,15 +55,27 @@ def estimate_job(backend, duration_s=None, width=None, height=None, downscale=Fa
     return est_duration_s, est_cost_usd
 
 
-def calculate_actual(backend, out, now):
-    if "started" not in out:
+def calculate_actual(backend, out, now, job_id=None):
+    if "started" not in out and "heartbeat" not in out:
         return None, None
-    if "stabilized.mp4" in out:
-        dur = max(1, int((out["stabilized.mp4"] - out["started"]).total_seconds()))
-    elif "error.txt" in out:
-        dur = max(1, int((out["error.txt"] - out["started"]).total_seconds()))
+
+    # If this is an EC2 job without a separate heartbeat marker,
+    # the legacy worker was overwriting out["started"] every 60 seconds.
+    # In that case, use job creation time as start time so the timer doesn't reset.
+    if backend == "ec2" and "heartbeat" not in out and job_id:
+        t_start = parse_created_dt(job_id) or out.get("started")
     else:
-        dur = max(0, int((now - out["started"]).total_seconds()))
+        t_start = out.get("started") or out.get("heartbeat")
+
+    if not t_start:
+        return None, None
+
+    if "stabilized.mp4" in out:
+        dur = max(1, int((out["stabilized.mp4"] - t_start).total_seconds()))
+    elif "error.txt" in out:
+        dur = max(1, int((out["error.txt"] - t_start).total_seconds()))
+    else:
+        dur = max(0, int((now - t_start).total_seconds()))
 
     if backend == "ec2":
         cost = round((dur + EC2_BOOT_TIME_S) * EC2_SPOT_RATE_PER_SEC, 4)
@@ -74,8 +90,9 @@ def derive(out, now):
         return "failed", None  # caller fetches the text
     if "stabilized.mp4" in out:
         return "done", None
-    if "started" in out:
-        if (now - out["started"]).total_seconds() > STALE_S:
+    last_ping = out.get("heartbeat") or out.get("started")
+    if last_ping:
+        if (now - last_ping).total_seconds() > STALE_S:
             return "failed", "worker stopped reporting (Lambda 15-minute limit hit, or the spot instance was reclaimed)"
         return "processing", None
     return "queued", None
@@ -120,7 +137,7 @@ def list_jobs():
             downscale=meta.get("downscale", False),
             file_size=j.get("size"),
         )
-        act_dur, act_cost = calculate_actual(j["backend"], j["out"], now)
+        act_dur, act_cost = calculate_actual(j["backend"], j["out"], now, job_id=j["id"])
         r = {
             "id": j["id"],
             "name": j["name"],
