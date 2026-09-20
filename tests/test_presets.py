@@ -95,13 +95,6 @@ class PresetsTest(unittest.TestCase):
         self.assertIn("handheld", presets)
         self.assertIn("test_subtle_smooth", presets)
 
-        # Test GET /presets.js
-        event_js = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/presets.js", "headers": {}}
-        res_js = web_handler.handler(event_js, None)
-        self.assertEqual(res_js["statusCode"], 200)
-        self.assertIn("application/javascript", res_js["headers"]["content-type"])
-        self.assertIn("window.PRESETS", res_js["body"])
-
         # Test GET /presets (unauthenticated public or token authenticated)
         event_presets = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/presets", "headers": {}}
         res_presets = web_handler.handler(event_presets, None)

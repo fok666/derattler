@@ -12,8 +12,6 @@ UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 REGION = os.environ.get("AWS_REGION", "eu-west-1")
 # regional endpoint + SigV4: the global s3.amazonaws.com answers 307 for a fresh non-us-east-1 bucket, which breaks browser POSTs
 s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com", config=Config(signature_version="s3v4"))
-HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"), encoding="utf-8").read()
-PRESETS_JS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets.js")
 
 
 LAMBDA_RATE_PER_SEC = (10240 / 1024) * 0.0000166667  # 10 GB x86_64 Lambda
@@ -262,14 +260,7 @@ def _resp(code, body=None):
 def handler(event, context):
     method, path = event["requestContext"]["http"]["method"], event["rawPath"]
     if method == "GET" and path == "/":
-        return {"statusCode": 200, "headers": {"content-type": "text/html; charset=utf-8"}, "body": HTML}
-    if method == "GET" and path == "/presets.js":
-        if os.path.exists(PRESETS_JS_PATH):
-            with open(PRESETS_JS_PATH, encoding="utf-8") as f:
-                pjs = f.read()
-        else:
-            pjs = "window.PRESETS = {};"
-        return {"statusCode": 200, "headers": {"content-type": "application/javascript; charset=utf-8"}, "body": pjs}
+        return _resp(200, {"service": "derattler-api", "version": "1.0", "status": "ok"})
     if method == "GET" and path == "/presets":
         return _resp(200, load_presets())
     if not hmac.compare_digest(event.get("headers", {}).get("authorization", ""), "Bearer " + TOKEN):

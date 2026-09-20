@@ -1,9 +1,39 @@
-import datetime as dt, json, os, unittest
+import datetime as dt, json, os, sys, unittest
 from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+if "boto3" not in sys.modules:
+    try:
+        import boto3
+    except ImportError:
+        mock_boto = MagicMock()
+        sys.modules["boto3"] = mock_boto
+        sys.modules["botocore"] = mock_boto
+        sys.modules["botocore.config"] = mock_boto.config
+
+if "botocore" not in sys.modules:
+    try:
+        import botocore
+    except ImportError:
+        mock_boto = MagicMock()
+        sys.modules["botocore"] = mock_boto
+        sys.modules["botocore.config"] = mock_boto.config
 
 os.environ.update(BUCKET="test-bucket", APP_TOKEN="secret", AWS_DEFAULT_REGION="eu-west-1",
                   AWS_ACCESS_KEY_ID="AKIATEST", AWS_SECRET_ACCESS_KEY="testsecret")
 import handler  # noqa: E402  (needs env above)
+
+
+def _mock_presigned_post(bucket, key, Fields=None, Conditions=None, ExpiresIn=3600):
+    fields = {"key": key}
+    if Fields:
+        fields.update(Fields)
+    return {"url": f"https://{bucket}.s3.amazonaws.com", "fields": fields}
+
+
+if hasattr(handler.s3, "generate_presigned_post") and isinstance(handler.s3.generate_presigned_post, MagicMock):
+    handler.s3.generate_presigned_post.side_effect = _mock_presigned_post
 
 NOW = dt.datetime(2026, 9, 8, 12, 0, tzinfo=dt.timezone.utc)
 ago = lambda minutes: NOW - dt.timedelta(minutes=minutes)
@@ -153,11 +183,19 @@ class RouterTest(unittest.TestCase):
     def test_missing_token_is_401(self):
         self.assertEqual(handler.handler(event("GET", "/jobs"), None)["statusCode"], 401)
 
-    def test_root_serves_html_without_token(self):
+    def test_root_returns_api_status_without_token(self):
         r = handler.handler(event("GET", "/"), None)
         self.assertEqual(r["statusCode"], 200)
-        self.assertIn("text/html", r["headers"]["content-type"])
-        self.assertIn("derattler", r["body"])
+        self.assertIn("application/json", r["headers"]["content-type"])
+        body = json.loads(r["body"])
+        self.assertEqual(body.get("service"), "derattler-api")
+        self.assertEqual(body.get("status"), "ok")
+
+    def test_presets_route(self):
+        r = handler.handler(event("GET", "/presets"), None)
+        self.assertEqual(r["statusCode"], 200)
+        body = json.loads(r["body"])
+        self.assertIn("handheld", body)
 
     def test_unknown_route_is_404(self):
         self.assertEqual(handler.handler(event("GET", "/nope", "Bearer secret"), None)["statusCode"], 404)
