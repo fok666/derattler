@@ -1,9 +1,10 @@
 # video derattler
 
 Personal video de-shaker on AWS. Upload a clip, get a stabilized MP4 and a
-side-by-side preview back. ffmpeg `vidstab` in a Lambda (short clips) or on
-SQS-driven EC2 Spot instances (long clips, up to one job per CPU core).
-One page of HTML, one Terraform file. Idle cost ≈ $0; about $0.09 per minute
+side-by-side preview back. ffmpeg `vidstab` on SQS-driven EC2 Spot instances
+(up to one job per CPU core). A lightweight Lambda queue handler manages SQS
+and watches instance initialization before scaling out extra Spot instances.
+One page of HTML, one Terraform file. Idle cost ≈ $0; about $0.0016 per minute
 of 1080p video.
 
 ## Deploy
@@ -32,17 +33,16 @@ still runs; the log then only exists on the instance.
 
 ## Limits (deliberate, see `# ponytail:` comments)
 
-- 15 min per clip (Lambda). Measured: a 22 s 1080x1920 30 fps clip takes ~190 s on x86_64 with 10 GB,
-  so the ceiling is ≈ 1.5 min of 1080p per clip (4K: ~20 s). Longer → `error.txt`. Upgrade: same worker in Fargate Spot.
+- All clips run on SQS-driven EC2 Spot instances (default `r8a.large`, ≈ $0.047/h). Each instance
+  processes up to one job per CPU core concurrently (CPU-pinned, nice=1). Up to 3 instances scale out
+  when queue depth exceeds active vCPU capacity; the Lambda queue handler watches for instance
+  initialization (90s window) to avoid premature scale-out. Instances self-terminate after ~40s idle.
+  Hard cap 6 h per job. If spot is reclaimed the SQS message becomes visible again and another instance
+  picks it up.
 - x86_64 by default: vidstab's detector is single-threaded and ran 1.7x faster than arm64 (193 s vs 331 s), which also
   makes it cheaper per clip. `make ARCH=arm64 deploy` switches.
-- Long clips run on SQS-driven EC2 Spot instances (default `r8a.large`, ≈ $0.047/h). Each instance
-  processes up to one job per CPU core concurrently (CPU-pinned, nice=1). Up to 3 instances scale out
-  when queue depth exceeds active vCPU capacity; instances self-terminate after ~40s idle. Hard cap
-  6 h per job. If spot is reclaimed the SQS message becomes visible again and another instance picks
-  it up. The browser pre-ticks "long video" from the file's duration × resolution; toggle it if wrong.
 - 2 GB per upload. Files vanish after 7 days.
-- Configurable vidstab parameters: presets (Handheld, Mild Shake, Heavy Action, Virtual Tripod) and advanced tuning (shakiness, accuracy, zoom mode & speed, smoothing, max shift/angle, border crop, interpolation) passed via validated `x-amz-meta-vidstab` metadata on upload.
+- Configurable vidstab parameters: presets (Handheld, Mild Shake, Heavy Action, Virtual Tripod, Cinematic Float) and advanced tuning (shakiness, accuracy, zoom mode & speed, smoothing, max shift/angle, border crop, interpolation) passed via validated `x-amz-meta-vidstab` metadata on upload.
 - Terraform state is local to this machine.
 
 ## Tear down

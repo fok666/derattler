@@ -51,7 +51,6 @@
 <div class="card">
   <div class="row">
     <input type="file" id="file" accept="video/*">
-    <label><input type="checkbox" id="long"> long video (spot EC2)</label>
     <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
     <button id="up">Stabilize</button>
     <span id="msg"></span>
@@ -162,8 +161,6 @@ async function api(method, path, body) {
 
 $('#forget').onclick = e => { e.preventDefault(); localStorage.removeItem('token'); location.reload(); };
 
-// Lambda fits ≈ 200 megapixel·seconds (measured 193 s for 22 s × 1080×1920); 140 leaves a 30 % margin.
-const LAMBDA_BUDGET_MPS = 140;
 let currentVideoMeta = null;
 
 function fmtDuration(s) {
@@ -192,32 +189,24 @@ function fmtTimeAgo(isoString) {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
-function estimateCompute(backend, duration, width, height, downscale) {
+function estimateCompute(duration, width, height, downscale) {
   let effectiveMps;
   if (downscale && (width >= 3840 || height >= 2160)) {
     effectiveMps = (duration * (width * height + 1920 * 1080) / 2) / 1e6;
   } else {
     effectiveMps = (duration * width * height) / 1e6;
   }
-  if (backend === 'ec2') {
-    const dur = Math.max(60, Math.round(50 + effectiveMps * 1.53));
-    const cost = dur * (0.047 / 3600);
-    return { dur, cost };
-  } else {
-    const dur = Math.max(5, Math.round(effectiveMps * 4.16));
-    const cost = dur * 0.000166667;
-    return { dur, cost };
-  }
+  const dur = Math.max(60, Math.round(50 + effectiveMps * 1.53));
+  const cost = dur * (0.047 / 3600);
+  return { dur, cost };
 }
 
 function updateUploadEstimate() {
   if (!currentVideoMeta) return;
   const { duration, width, height } = currentVideoMeta;
   const ds = !$('#dsWrap').hidden && $('#downscale').checked;
-  const backend = $('#long').checked ? 'ec2' : 'lambda';
-  const backendLabel = backend === 'ec2' ? 'spot EC2' : 'Lambda';
-  const est = estimateCompute(backend, duration, width, height, ds);
-  $('#msg').innerHTML = `${Math.round(duration)}s @ ${width}x${height} &rarr; <b>${backendLabel}</b> &middot; Est: ~${fmtDuration(est.dur)} &middot; Est. cost: ~${fmtCost(est.cost)}`;
+  const est = estimateCompute(duration, width, height, ds);
+  $('#msg').innerHTML = `${Math.round(duration)}s @ ${width}x${height} &rarr; <b>Spot EC2</b> &middot; Est: ~${fmtDuration(est.dur)} &middot; Est. cost: ~${fmtCost(est.cost)}`;
 }
 
 $('#file').onchange = () => {
@@ -230,8 +219,6 @@ $('#file').onchange = () => {
     const is4k = v.videoWidth >= 3840 || v.videoHeight >= 2160;
     $('#dsWrap').hidden = !is4k;
     $('#downscale').checked = is4k;
-    const mps = v.duration * v.videoWidth * v.videoHeight / 1e6;
-    $('#long').checked = mps > LAMBDA_BUDGET_MPS;
     currentVideoMeta = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
     updateUploadEstimate();
     URL.revokeObjectURL(url);
@@ -239,14 +226,12 @@ $('#file').onchange = () => {
   v.onerror = () => {
     $('#dsWrap').hidden = true;
     currentVideoMeta = null;
-    $('#long').checked = true;
-    $('#msg').textContent = 'could not read metadata → spot EC2';
+    $('#msg').textContent = 'could not read metadata';
     URL.revokeObjectURL(url);
   };
   v.src = url;
 };
 
-$('#long').onchange = () => updateUploadEstimate();
 $('#downscale').onchange = () => updateUploadEstimate();
 
 const DEFAULT_FALLBACK_PRESETS = {
@@ -374,7 +359,7 @@ $('#up').onclick = async () => {
   try {
     const payload = {
       filename: f.name,
-      backend: $('#long').checked ? 'ec2' : 'lambda',
+      backend: 'ec2',
       downscale: !$('#dsWrap').hidden && $('#downscale').checked,
       vidstab: getVidstabParams()
     };

@@ -1,5 +1,5 @@
 """S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
-import json, os, shutil, subprocess, time, urllib.parse
+import datetime as dt, json, os, shutil, subprocess, time, urllib.parse
 try:
     import boto3
 except ImportError:
@@ -134,11 +134,16 @@ def launch(queue_url):
          f"aws logs tail {os.environ['LOG_GROUP']} --log-stream-names {iid} --follow")
 
 
+INITIALIZING_WINDOW_S = 90  # instances launched within 90s are still booting / initializing user-data
+
+
 def ensure_workers(queue_url):
-    """Check active worker instances vs queue depth; launch a new instance if needed."""
+    """Check active worker instances vs queue depth; launch a new instance if needed, watching initialization."""
     ec2 = boto3.client("ec2")
     sqs = boto3.client("sqs")
     max_instances = int(os.environ.get("MAX_INSTANCES", "3"))
+
+    now = dt.datetime.now(dt.timezone.utc)
 
     # Count running/pending worker instances and their vCPUs
     resp = ec2.describe_instances(Filters=[
@@ -146,21 +151,35 @@ def ensure_workers(queue_url):
         {"Name": "instance-state-name", "Values": ["pending", "running"]},
     ])
     instances = [i for r in resp["Reservations"] for i in r["Instances"]]
-    active_vcpus = sum(i.get("CpuOptions", {}).get("CoreCount", 1) * i.get("CpuOptions", {}).get("ThreadsPerCore", 1) for i in instances)
+    active_vcpus = sum(i.get("CpuOptions", {}).get("CoreCount", 1) * i.get("CpuOptions", {}).get("ThreadsPerCore", 2) for i in instances)
     instance_count = len(instances)
+
+    # Check for instances that are still initializing (state == 'pending' or LaunchTime < INITIALIZING_WINDOW_S)
+    initializing = []
+    for i in instances:
+        state_name = i.get("State", {}).get("Name", "")
+        launch_time = i.get("LaunchTime")
+        age_s = (now - launch_time).total_seconds() if launch_time else 999
+        if state_name == "pending" or age_s < INITIALIZING_WINDOW_S:
+            initializing.append((i.get("InstanceId"), state_name, age_s))
 
     # Check queue depth
     attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["ApproximateNumberOfMessagesVisible"])
     pending = int(attrs["Attributes"].get("ApproximateNumberOfMessagesVisible", "0"))
 
-    _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs), {pending} pending jobs, max {max_instances}")
+    _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs, {len(initializing)} initializing), {pending} pending jobs, max {max_instances}")
+
+    if initializing:
+        _log(f"waiting for initializing worker(s) {initializing} before launching extra instances")
+        return
+
     if pending > active_vcpus and instance_count < max_instances:
         _log("launching new worker instance")
         launch(queue_url)
 
 
 def enqueue_and_ensure(bucket, key, job):
-    """Enqueue a long job to SQS and ensure enough EC2 capacity is running."""
+    """Enqueue a job to SQS and ensure enough EC2 capacity is running."""
     queue_url = os.environ["QUEUE_URL"]
     sqs = boto3.client("sqs")
     sqs.send_message(
@@ -210,49 +229,19 @@ def stabilize(src, out, preview, deadline, downscale=False, vidstab=None):
 
 
 def handler(event, context):
-    import boto3
     s3 = boto3.client("s3")
     rec = event["Records"][0]["s3"]
     bucket, key = rec["bucket"]["name"], urllib.parse.unquote_plus(rec["object"]["key"])
-    prefix, job = key.split("/")[:2]
+    parts = key.split("/")
+    job = parts[1] if len(parts) > 1 else key
     outp = f"out/{job}/"
-    _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> {'spot instance' if prefix == 'long' else 'this Lambda'}")
+    _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> enqueuing to SQS for spot instance")
     s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")
-    if prefix == "long":  # too long for Lambda: enqueue to SQS, ensure EC2 workers are running
-        try:
-            enqueue_and_ensure(bucket, key, job)
-        except Exception as e:
-            _log(f"job {job}: enqueue failed: {e}")
-            s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not enqueue the job: {e}".encode()[:4000])
-        return
-    work = f"/tmp/{job}"
-    os.makedirs(work, exist_ok=True)
-    src, out, prev = f"{work}/in{os.path.splitext(key)[1]}", f"{work}/stabilized.mp4", f"{work}/preview.mp4"
-    # ponytail: 15 min hard ceiling per clip; run this same file in a Fargate Spot task when it bites
-    deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 - MARGIN_S
     try:
-        s3.download_file(bucket, key, src)
-        meta = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {})
-        downscale = meta.get("downscale") == "1080p"
-        vidstab = None
-        if "vidstab" in meta:
-            try:
-                vidstab = json.loads(meta["vidstab"])
-            except Exception as e:
-                _log(f"job {job}: bad vidstab metadata: {e}")
-        stabilize(src, out, prev, deadline, downscale=downscale, vidstab=vidstab)
-        _log(f"job {job}: uploading results")
-        for f in (out, prev):
-            s3.upload_file(f, bucket, outp + os.path.basename(f), ExtraArgs={"ContentType": "video/mp4"})
-        _log(f"job {job}: done, {deadline - time.monotonic():.0f} s of budget to spare")
-    except subprocess.TimeoutExpired:
-        _log(f"job {job}: hit the Lambda deadline; tell the user to tick 'long video'")
-        s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=b"timed out: clip too long for the 15-minute Lambda limit")
-    except Exception as e:  # ffmpeg failure, bad input, S3 hiccup: surface it in the UI, never retry
-        _log(f"job {job}: failed: {str(e)[-500:]}")
-        s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=str(e).encode()[:4000])
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+        enqueue_and_ensure(bucket, key, job)
+    except Exception as e:
+        _log(f"job {job}: enqueue failed: {e}")
+        s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not enqueue the job: {e}".encode()[:4000])
 
 
 if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS [DOWNSCALE] [VIDSTAB_JSON] -> only the failure reason on stderr

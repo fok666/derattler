@@ -49,7 +49,7 @@ resource "aws_s3_bucket" "b" {
 resource "aws_s3_bucket_lifecycle_configuration" "b" {
   bucket = aws_s3_bucket.b.id
   dynamic "rule" {
-    for_each = toset(["in/", "long/", "out/"]) # code/ must survive
+    for_each = toset(["in/", "out/"]) # code/ must survive
     content {
       id     = "expire-${trimsuffix(rule.value, "/")}"
       status = "Enabled"
@@ -103,11 +103,6 @@ resource "aws_s3_bucket_notification" "b" {
     lambda_function_arn = aws_lambda_function.worker.arn
     events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "in/"
-  }
-  lambda_function {
-    lambda_function_arn = aws_lambda_function.worker.arn
-    events              = ["s3:ObjectCreated:*"]
-    filter_prefix       = "long/"
   }
   depends_on = [aws_lambda_permission.s3]
 }
@@ -197,17 +192,17 @@ resource "aws_iam_role_policy" "instance" {
         Resource = aws_s3_bucket.b.arn
       },
       {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject"]
+        Effect = "Allow"
+        Action = ["s3:GetObject"]
         Resource = [
-          "${aws_s3_bucket.b.arn}/long/*",
+          "${aws_s3_bucket.b.arn}/in/*",
           "${aws_s3_bucket.b.arn}/code/*",
           "${aws_s3_bucket.b.arn}/test-videos/*"
         ]
       },
       {
-        Effect   = "Allow"
-        Action   = ["s3:PutObject"]
+        Effect = "Allow"
+        Action = ["s3:PutObject"]
         Resource = [
           "${aws_s3_bucket.b.arn}/out/*",
           "${aws_s3_bucket.b.arn}/site/benchmarks/*",
@@ -215,8 +210,8 @@ resource "aws_iam_role_policy" "instance" {
         ]
       },
       {
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+        Effect = "Allow"
+        Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
         Resource = [
           "${aws_cloudwatch_log_group.instance.arn}:*",
           "${aws_cloudwatch_log_group.benchmark.arn}:*"
@@ -286,9 +281,9 @@ resource "aws_security_group" "instance" {
 # ---------- sqs job queue ----------
 resource "aws_sqs_queue" "jobs" {
   name                       = "${local.name}-jobs"
-  visibility_timeout_seconds = 43200   # 12h; daemon extends per-job every 4 min
-  message_retention_seconds  = 604800  # 7 days, matches S3 lifecycle
-  receive_wait_time_seconds  = 20      # long-poll default
+  visibility_timeout_seconds = 43200  # 12h; daemon extends per-job every 4 min
+  message_retention_seconds  = 604800 # 7 days, matches S3 lifecycle
+  receive_wait_time_seconds  = 20     # long-poll default
 }
 
 # ---------- lambdas ----------
@@ -339,10 +334,9 @@ resource "aws_lambda_function" "worker" {
   handler                        = "handler.handler"
   runtime                        = "python3.12"
   architectures                  = [var.arch]
-  memory_size                    = 10240 # 6 vCPU; ffmpeg scales with it
-  timeout                        = 900   # ponytail: 15 min ceiling per clip, Fargate Spot when it bites
+  memory_size                    = 256
+  timeout                        = 60
   reserved_concurrent_executions = 2
-  ephemeral_storage { size = 10240 }
   environment {
     variables = {
       INSTANCE_TYPE        = var.instance_type
@@ -497,12 +491,12 @@ resource "aws_s3_bucket_policy" "cdn" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid       = "AllowCloudFrontServicePrincipalReadOnly"
-        Effect    = "Allow"
+        Sid    = "AllowCloudFrontServicePrincipalReadOnly"
+        Effect = "Allow"
         Principal = {
           Service = "cloudfront.amazonaws.com"
         }
-        Action   = "s3:GetObject"
+        Action = "s3:GetObject"
         Resource = [
           "${aws_s3_bucket.b.arn}/site/*",
           "${aws_s3_bucket.b.arn}/benchmarks/*"
@@ -632,7 +626,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [
+      values = [
         "repo:${var.github_repo}:*",
         "repo:${replace(var.github_repo, "/", "*")}*:*",
         "repo:${var.github_repo}:ref:refs/heads/main"
