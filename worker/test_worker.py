@@ -108,7 +108,118 @@ class EnqueueTest(unittest.TestCase):
         self.assertEqual(body["job_id"], "job1")
         self.assertEqual(body["bucket"], "mybucket")
 
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_ensure_workers_suppresses_launch_when_instance_pending(self, mock_boto3):
+        import datetime as dt, handler
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": [{
+            "Instances": [{
+                "InstanceId": "i-pending",
+                "State": {"Name": "pending"},
+                "LaunchTime": dt.datetime.now(dt.timezone.utc),
+                "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
+            }]
+        }]}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        handler.ensure_workers("https://sqs/q")
+        mock_ec2.run_instances.assert_not_called()
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_ensure_workers_suppresses_launch_when_instance_recently_launched(self, mock_boto3):
+        import datetime as dt, handler
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        # Instance is running but booted only 30 seconds ago (< 90s window)
+        mock_ec2.describe_instances.return_value = {"Reservations": [{
+            "Instances": [{
+                "InstanceId": "i-recent",
+                "State": {"Name": "running"},
+                "LaunchTime": dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=30),
+                "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
+            }]
+        }]}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        handler.ensure_workers("https://sqs/q")
+        mock_ec2.run_instances.assert_not_called()
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_ensure_workers_launches_when_running_instance_is_mature_and_queue_deep(self, mock_boto3):
+        import datetime as dt, handler
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        # Instance is running and was launched 120 seconds ago (> 90s window)
+        mock_ec2.describe_instances.return_value = {"Reservations": [{
+            "Instances": [{
+                "InstanceId": "i-mature",
+                "State": {"Name": "running"},
+                "LaunchTime": dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=120),
+                "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
+            }]
+        }]}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-new"}]}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        handler.ensure_workers("https://sqs/q")
+        mock_ec2.run_instances.assert_called_once()
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_handler_enqueues_in_prefix_to_sqs(self, mock_boto3):
+        import handler, json
+        mock_s3 = unittest.mock.MagicMock()
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": []}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "1"}}
+        mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-test"}]}
+        mock_boto3.client.side_effect = lambda svc: {"s3": mock_s3, "sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        event = {"Records": [{"s3": {
+            "bucket": {"name": "test-b"},
+            "object": {"key": "in/20260922-120000-abcd/video.mp4", "size": 1000000}
+        }}]}
+        handler.handler(event, None)
+        mock_s3.put_object.assert_called_with(Bucket="test-b", Key="out/20260922-120000-abcd/started", Body=b"")
+        mock_sqs.send_message.assert_called_once()
+        body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
+        self.assertEqual(body["job_id"], "20260922-120000-abcd")
+        self.assertEqual(body["key"], "in/20260922-120000-abcd/video.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

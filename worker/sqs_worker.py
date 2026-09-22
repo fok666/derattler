@@ -6,7 +6,7 @@ Polls SQS for jobs, runs up to os.cpu_count() jobs concurrently via
 ProcessPoolExecutor, pins each job to a CPU core, and self-terminates
 after an idle period.
 """
-import json, os, shutil, signal, sys, threading, time
+import json, os, shutil, signal, sys, tempfile, threading, time
 from concurrent.futures import ProcessPoolExecutor, Future
 
 import boto3
@@ -89,7 +89,7 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
     vis_thread.start()
     hb_thread.start()
 
-    workdir = f"/tmp/{job_id}"
+    workdir = os.path.join(tempfile.gettempdir(), job_id)
     os.makedirs(workdir, exist_ok=True)
     ext = os.path.splitext(key)[1]
     src = f"{workdir}/in{ext}"
