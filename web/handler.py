@@ -110,9 +110,9 @@ def list_jobs():
             p = o["Key"].split("/", 2)
             if len(p) != 3 or not JOB_ID.fullmatch(p[1]):
                 continue
-            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "lambda", "out": {}, "meta": None, "size": 0})
+            j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "ec2", "out": {}, "meta": None, "size": 0})
             if p[0] in ("in", "long"):
-                j["name"], j["backend"] = p[2], "ec2" if p[0] == "long" else "lambda"
+                j["name"], j["backend"] = p[2], "ec2"
                 j["size"] = o.get("Size", 0)
             elif p[0] == "out":
                 j["out"][p[2]] = o["LastModified"]
@@ -236,7 +236,7 @@ def validate_vidstab(raw):
 def create_job(filename, backend=None, downscale=False, vidstab=None, duration=None, width=None, height=None):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
-    prefix = "long" if backend == "ec2" else "in"  # long/ -> spot instance, in/ -> Lambda (see worker)
+    prefix = "in"  # all clips go to in/ -> SQS -> spot instance
     fields = {}
     conditions: list = [["content-length-range", 0, MAX_BYTES]]
     if downscale:  # worker reads this object metadata and scales the stabilized output to 1080p
@@ -259,7 +259,7 @@ def create_job(filename, backend=None, downscale=False, vidstab=None, duration=N
 
     post = s3.generate_presigned_post(BUCKET, f"{prefix}/{job_id}/{name}", Fields=fields,
                                       Conditions=conditions, ExpiresIn=URL_TTL)
-    return {"id": job_id, "backend": "ec2" if prefix == "long" else "lambda", **post}
+    return {"id": job_id, "backend": "ec2", **post}
 
 
 def delete_job(job_id):

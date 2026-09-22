@@ -217,9 +217,13 @@ class RouterTest(unittest.TestCase):
 
 
 class CreateJobTest(unittest.TestCase):
-    def test_backend_picks_prefix(self):
-        self.assertTrue(handler.create_job("a b.mp4", "ec2")["fields"]["key"].startswith("long/"))
+    def test_backend_always_picks_in_prefix_and_ec2(self):
+        self.assertTrue(handler.create_job("a b.mp4", "ec2")["fields"]["key"].startswith("in/"))
+        self.assertEqual(handler.create_job("a b.mp4", "ec2")["backend"], "ec2")
         self.assertTrue(handler.create_job("a b.mp4", "lambda")["fields"]["key"].startswith("in/"))
+        self.assertEqual(handler.create_job("a b.mp4", "lambda")["backend"], "ec2")
+        self.assertTrue(handler.create_job("a b.mp4", None)["fields"]["key"].startswith("in/"))
+        self.assertEqual(handler.create_job("a b.mp4", None)["backend"], "ec2")
         self.assertTrue(handler.create_job("a b.mp4", None)["fields"]["key"].endswith("/a_b.mp4"))
 
     @patch.object(handler.s3, "put_object")
@@ -239,7 +243,7 @@ class CreateJobTest(unittest.TestCase):
 class ListJobsTest(unittest.TestCase):
     @patch.object(handler.s3, "get_paginator")
     def test_list_jobs_returns_timestamps_and_cost_estimates(self, mock_paginator):
-        job_id = "20260908-111049-acda"
+        job_id = "20260908-115700-acda"
         mock_page = {
             "Contents": [
                 {"Key": f"in/{job_id}/myvideo.mp4", "Size": 50000000, "LastModified": NOW},
@@ -260,12 +264,13 @@ class ListJobsTest(unittest.TestCase):
         j = jobs[0]
         self.assertEqual(j["id"], job_id)
         self.assertEqual(j["name"], "myvideo.mp4")
+        self.assertEqual(j["backend"], "ec2")
         self.assertEqual(j["status"], "done")
-        self.assertEqual(j["created_at"], "2026-09-08T11:10:49Z")
-        self.assertEqual(j["estimated_duration_s"], 190)
-        self.assertAlmostEqual(j["estimated_cost_usd"], 0.0317, places=4)
+        self.assertEqual(j["created_at"], "2026-09-08T11:57:00Z")
+        self.assertEqual(j["estimated_duration_s"], 120)
+        self.assertAlmostEqual(j["estimated_cost_usd"], 0.0016, places=4)
         self.assertEqual(j["actual_duration_s"], 180)
-        self.assertAlmostEqual(j["actual_cost_usd"], 180 * 0.000166667, places=4)
+        self.assertAlmostEqual(j["actual_cost_usd"], (180 + 50) * (0.047 / 3600), places=4)
 
     @patch.object(handler.s3, "get_paginator")
     def test_list_jobs_fallback_without_metadata(self, mock_paginator):
@@ -297,7 +302,7 @@ class ListJobsTest(unittest.TestCase):
         self.assertEqual(r["statusCode"], 200)
         res = json.loads(r["body"])
         self.assertIn("id", res)
-        self.assertEqual(res["backend"], "lambda")
+        self.assertEqual(res["backend"], "ec2")
 
 
 if __name__ == "__main__":
