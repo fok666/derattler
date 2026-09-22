@@ -78,7 +78,7 @@ Spot instances install the CloudWatch agent at boot and ship `/var/log/cloud-ini
 pass logs start and elapsed time, and ffmpeg's own progress line lands there every 30 s, so a slow
 job shows progress instead of going quiet. Retention is 14 days.
 
-## Limits & Design Details (see `# ponytail:` comments)
+## Limits & Design Details
 
 - **Execution**: All clips run on SQS-driven EC2 Spot instances (default `r8a.large`, ≈ $0.047/h).
   Each instance processes up to one job per CPU core concurrently (CPU-pinned via `sched_setaffinity`, `nice=1`).
