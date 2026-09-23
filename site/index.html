@@ -12,7 +12,7 @@
   .row{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}
   progress{width:100%;height:8px}
   .badge{padding:.1em .7em;border-radius:1em;font-size:.85em;background:#eee}
-  .done{background:#d9f2dd}.failed{background:#f8d7da}.processing,.queued{background:#fff3cd}
+  .done{background:#d9f2dd}.failed{background:#f8d7da}.processing,.queued{background:#fff3cd}.preview_ready{background:#d0e1fd;color:#185abc}
   .cost-badge{background:#eaf2fe;color:#185abc;font-weight:500;font-variant-numeric:tabular-nums}
   .time-badge{color:#666}
   .dur-badge{color:#444}
@@ -23,6 +23,17 @@
   button:hover,a.btn:hover{background:#f0f0f0}#up{background:#222;color:#fff;border-color:#222}
   .right{margin-left:auto}a.muted{color:#999;font-size:.85em}
   small{color:#888}
+
+  .preview-profiles{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;margin-top:.6rem;padding:.5rem .8rem;background:#f0f4f9;border-radius:6px;border:1px solid #d2e3fc}
+  .preview-profiles label{font-size:.85em;cursor:pointer;display:inline-flex;align-items:center;gap:.3rem}
+  .preview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:.8rem}
+  .preview-pane{background:#fafaf8;border:1px solid #e2e2df;border-radius:6px;padding:.6rem;display:flex;flex-direction:column}
+  .preview-pane.orig-pane{background:#fff;border-color:#ccc}
+  .preview-pane video{margin-top:0;max-height:220px}
+  .preview-pane-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem;font-size:.85em;font-weight:600}
+  .preview-actions{display:flex;gap:.4rem;margin-top:.6rem}
+  .preview-actions button{flex:1;font-size:.8em;padding:.3em .4em}
+  .reapply-banner{display:flex;gap:.8rem;align-items:center;background:#fff3cd;padding:.5rem .8rem;border-radius:6px;border:1px solid #ffeeba;margin-bottom:.8rem;font-size:.9em}
 
   .presets-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.9rem;padding-top:.8rem;border-top:1px solid #f0f0ee}
   .preset-label{font-size:.9em;font-weight:600;color:#555}
@@ -49,14 +60,31 @@
   <a href="/benchmarks/comparison_viewer.html" target="_blank" class="badge cost-badge" style="text-decoration:none;font-size:0.9em;padding:0.35em 0.85em;border:1px solid #c2dbfe;border-radius:1em;">📊 Vidstab Benchmark Matrix</a>
 </div>
 <div class="card">
+  <div id="reapplyBanner" class="reapply-banner" hidden>
+    <span>Editing existing video: <b id="reapplyFilename"></b> (<span id="reapplySourceId" class="id"></span>)</span>
+    <button type="button" id="reapplyCancelBtn" class="right" style="padding:.2em .6em;font-size:.8em;">Cancel</button>
+  </div>
   <div class="row">
     <input type="file" id="file" accept="video/*">
     <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
+    <label id="previewWrap" style="font-size:.9em;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;">
+      <input type="checkbox" id="previewMode"> <b>Preview Mode</b> <small>(test 5s sample first)</small>
+    </label>
     <button id="up">Stabilize</button>
     <span id="msg"></span>
     <a href="#" id="forget" class="right muted">forget token</a>
     <progress id="prog" value="0" max="100" hidden></progress>
   </div>
+
+  <div id="previewProfilesWrap" class="preview-profiles" hidden>
+    <span style="font-weight:600;font-size:.85em;color:#185abc;">Compare Profiles:</span>
+    <label><input type="checkbox" name="prevProf" value="handheld" checked> Handheld</label>
+    <label><input type="checkbox" name="prevProf" value="mild" checked> Mild Shake</label>
+    <label><input type="checkbox" name="prevProf" value="action" checked> Heavy Action</label>
+    <label><input type="checkbox" name="prevProf" value="tripod"> Virtual Tripod</label>
+    <label><input type="checkbox" name="prevProf" value="cinematic"> Cinematic Float</label>
+  </div>
+
 
   <div class="presets-row">
     <span class="preset-label">Preset:</span>
@@ -297,21 +325,63 @@ function applyPreset(name) {
   const presetEntry = PRESETS[name];
   if (!presetEntry) return;
   const p = presetEntry.params || presetEntry;
-  $('#shakiness').value = p.shakiness;
-  $('#accuracy').value = p.accuracy;
-  $('#stepsize').value = p.stepsize;
-  $('#optzoom').value = p.optzoom;
-  $('#zoomspeed').value = p.zoomspeed;
-  $('#smoothing').value = p.smoothing;
-  $('#maxshift').value = p.maxshift;
-  $('#maxangle').value = p.maxangle;
-  $('#crop').value = p.crop;
-  $('#interpol').value = p.interpol;
-  $('#tripod').checked = p.tripod === 1;
-
-  updateReadouts();
+  applyCustomParams(p);
   setActivePreset(name);
 }
+
+function applyCustomParams(p) {
+  if (!p) return;
+  if (p.shakiness != null) $('#shakiness').value = p.shakiness;
+  if (p.accuracy != null) $('#accuracy').value = p.accuracy;
+  if (p.stepsize != null) $('#stepsize').value = p.stepsize;
+  if (p.optzoom != null) $('#optzoom').value = p.optzoom;
+  if (p.zoomspeed != null) $('#zoomspeed').value = p.zoomspeed;
+  if (p.smoothing != null) $('#smoothing').value = p.smoothing;
+  if (p.maxshift != null) $('#maxshift').value = p.maxshift;
+  if (p.maxangle != null) $('#maxangle').value = p.maxangle;
+  if (p.crop != null) $('#crop').value = p.crop;
+  if (p.interpol != null) $('#interpol').value = p.interpol;
+  if (p.tripod != null) $('#tripod').checked = p.tripod === 1;
+
+  updateReadouts();
+}
+
+let currentReapplySource = null;
+
+function setReapplyMode(sourceJobId, filename, vidstabParams) {
+  currentReapplySource = { id: sourceJobId, name: filename };
+  $('#reapplyFilename').textContent = filename;
+  $('#reapplySourceId').textContent = sourceJobId;
+  $('#reapplyBanner').hidden = false;
+  $('#file').disabled = true;
+  $('#previewWrap').hidden = true;
+  $('#previewProfilesWrap').hidden = true;
+  $('#up').textContent = 'Re-Stabilize Existing File';
+  if (vidstabParams) {
+    applyCustomParams(vidstabParams);
+  }
+  $('#advDetails').open = true;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function cancelReapplyMode() {
+  currentReapplySource = null;
+  $('#reapplyBanner').hidden = true;
+  $('#file').disabled = false;
+  $('#previewWrap').hidden = false;
+  const isPrev = $('#previewMode').checked;
+  $('#previewProfilesWrap').hidden = !isPrev;
+  $('#up').textContent = isPrev ? 'Generate 5s Previews' : 'Stabilize';
+}
+$('#reapplyCancelBtn').onclick = cancelReapplyMode;
+
+$('#previewMode').onchange = () => {
+  const isPrev = $('#previewMode').checked;
+  $('#previewProfilesWrap').hidden = !isPrev;
+  if (!currentReapplySource) {
+    $('#up').textContent = isPrev ? 'Generate 5s Previews' : 'Stabilize';
+  }
+};
 
 initTestingPresets();
 
@@ -353,16 +423,41 @@ function getVidstabParams() {
 }
 
 $('#up').onclick = async () => {
+  if (currentReapplySource) {
+    $('#msg').textContent = '';
+    try {
+      const payload = {
+        source_job_id: currentReapplySource.id,
+        mode: 'full',
+        downscale: !$('#dsWrap').hidden && $('#downscale').checked,
+        vidstab: getVidstabParams()
+      };
+      await api('POST', '/jobs', payload);
+      cancelReapplyMode();
+      $('#msg').textContent = 'queued re-stabilize on existing file';
+      refresh();
+    } catch (e) { $('#msg').textContent = e.message; }
+    return;
+  }
+
   const f = $('#file').files[0];
   if (!f) return;
   $('#msg').textContent = '';
+  const isPreview = $('#previewMode').checked;
   try {
     const payload = {
       filename: f.name,
       backend: 'ec2',
       downscale: !$('#dsWrap').hidden && $('#downscale').checked,
-      vidstab: getVidstabParams()
+      mode: isPreview ? 'preview' : 'full'
     };
+    if (isPreview) {
+      const profs = Array.from(document.querySelectorAll('input[name="prevProf"]:checked')).map(el => el.value);
+      if (profs.length === 0) throw new Error('Please select at least one profile for preview');
+      payload.profiles = profs;
+    } else {
+      payload.vidstab = getVidstabParams();
+    }
     if (currentVideoMeta) {
       payload.duration = currentVideoMeta.duration;
       payload.width = currentVideoMeta.width;
@@ -382,11 +477,12 @@ $('#up').onclick = async () => {
     });
     $('#file').value = '';
     currentVideoMeta = null;
-    $('#msg').textContent = 'uploaded, queued';
+    $('#msg').textContent = isPreview ? 'uploaded, generating 5s previews' : 'uploaded, queued';
     refresh();
   } catch (e) { $('#msg').textContent = e.message; }
   finally { $('#prog').hidden = true; }
 };
+
 
 function getDurationBadge(j) {
   if (j.status === 'done') {
@@ -414,6 +510,74 @@ function getCostBadge(j) {
   return j.estimated_cost_usd != null ? `Est. cost: ~${fmtCost(j.estimated_cost_usd)}` : '';
 }
 
+function syncVideos(grid) {
+  const vids = grid.querySelectorAll('video');
+  if (!vids.length) return;
+  vids.forEach(v => {
+    v.onplay = () => vids.forEach(o => { if (o !== v && o.paused) o.play().catch(()=>{}); });
+    v.onpause = () => vids.forEach(o => { if (o !== v && !o.paused) o.pause(); });
+    v.ontimeupdate = () => {
+      if (Math.abs(vids[0].currentTime - v.currentTime) > 0.3) {
+        vids.forEach(o => { if (o !== v) o.currentTime = v.currentTime; });
+      }
+    };
+  });
+}
+
+function createPreviewGrid(j) {
+  const container = document.createElement('div');
+  container.className = 'preview-container';
+
+  const startS = j.sample_start_s || 0;
+  const endS = startS + (j.sample_duration_s || 5);
+  const startFmt = fmtDuration(startS);
+  const endFmt = fmtDuration(endS);
+
+  const info = document.createElement('div');
+  info.style.cssText = 'font-size:0.85em;color:#555;margin-top:0.6rem;';
+  info.innerHTML = `<b>5-Second Sample:</b> from ${esc(startFmt)} to ${esc(endFmt)} &middot; Select a profile below to launch the full pass:`;
+  container.appendChild(info);
+
+  const grid = document.createElement('div');
+  grid.className = 'preview-grid';
+
+  if (j.orig_url) {
+    const origPane = document.createElement('div');
+    origPane.className = 'preview-pane orig-pane';
+    origPane.innerHTML = `
+      <div class="preview-pane-header">
+        <span>Original (Shaky)</span>
+        <span class="badge">Sample</span>
+      </div>
+      <video src="${esc(j.orig_url)}" loop muted autoplay playsinline></video>
+    `;
+    grid.appendChild(origPane);
+  }
+
+  if (j.previews && j.previews.length) {
+    j.previews.forEach(p => {
+      const pane = document.createElement('div');
+      pane.className = 'preview-pane';
+      pane.innerHTML = `
+        <div class="preview-pane-header">
+          <span>${esc(p.label || p.id)}</span>
+          <span class="badge" style="background:#eaf2fe;color:#185abc;">${esc(p.id)}</span>
+        </div>
+        <video src="${esc(p.url)}" loop muted autoplay playsinline></video>
+        <div class="preview-actions">
+          <button type="button" class="btn-full-pass" data-source-id="${esc(j.id)}" data-profile="${esc(p.id)}" style="background:#222;color:#fff;border-color:#222;">Full Pass</button>
+          <button type="button" class="btn-customize-pass" data-source-id="${esc(j.id)}" data-profile="${esc(p.id)}" data-name="${esc(j.name)}">Customize</button>
+        </div>
+      `;
+      grid.appendChild(pane);
+    });
+  }
+
+  container.appendChild(grid);
+  syncVideos(grid);
+  return container;
+}
+
 function createCard(j) {
   const card = document.createElement('div');
   card.className = 'card';
@@ -428,6 +592,11 @@ function createCard(j) {
     addedHtml = `<span class="badge time-badge" title="${esc(fullDate)}">Added ${esc(fmtTimeAgo(j.created_at))}</span>`;
   }
 
+  let sourceHtml = '';
+  if (j.source_job_id) {
+    sourceHtml = `<span class="badge source-badge" title="Derived from ${esc(j.source_job_id)}">from ${esc(j.source_job_id.slice(-6))}</span>`;
+  }
+
   const durText = getDurationBadge(j);
   const durHtml = durText ? `<span class="badge dur-badge">${esc(durText)}</span>` : '';
 
@@ -437,15 +606,19 @@ function createCard(j) {
   row.innerHTML = `<b>${esc(j.name)}</b>` +
     `<span class="badge status-badge ${esc(j.status)}">${esc(j.status)}</span>` +
     `<span class="badge">${esc(j.backend)}</span>` +
+    sourceHtml +
     addedHtml +
     durHtml +
     costHtml +
     `<span class="id">${esc(j.id)}</span>` +
     (j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : '') +
+    `<button type="button" class="reapply-btn" data-reapply="${esc(j.id)}" data-name="${esc(j.name)}">Re-run / Adjust</button>` +
     `<button class="right" data-del="${esc(j.id)}">Delete</button>`;
   card.appendChild(row);
 
-  if (j.preview_url) {
+  if (j.status === 'preview_ready') {
+    card.appendChild(createPreviewGrid(j));
+  } else if (j.preview_url) {
     const video = document.createElement('video');
     video.src = j.preview_url;
     video.controls = true;
@@ -477,6 +650,20 @@ function updateCard(card, j) {
   }
 
   const idSpan = card.querySelector('.id');
+
+  let sourceBadge = card.querySelector('.source-badge');
+  if (j.source_job_id) {
+    if (!sourceBadge) {
+      sourceBadge = document.createElement('span');
+      sourceBadge.className = 'badge source-badge';
+      if (idSpan) idSpan.before(sourceBadge);
+      else card.querySelector('.row').appendChild(sourceBadge);
+    }
+    sourceBadge.title = `Derived from ${j.source_job_id}`;
+    sourceBadge.textContent = `from ${j.source_job_id.slice(-6)}`;
+  } else if (sourceBadge) {
+    sourceBadge.remove();
+  }
 
   let timeBadge = card.querySelector('.time-badge');
   if (j.created_at) {
@@ -527,8 +714,8 @@ function updateCard(card, j) {
       downloadBtn = document.createElement('a');
       downloadBtn.className = 'btn';
       downloadBtn.textContent = 'Download';
-      const delBtn = card.querySelector('[data-del]');
-      if (delBtn) delBtn.before(downloadBtn);
+      const reBtn = card.querySelector('.reapply-btn') || card.querySelector('[data-del]');
+      if (reBtn) reBtn.before(downloadBtn);
       else card.querySelector('.row').appendChild(downloadBtn);
     }
     if (downloadBtn.getAttribute('href') !== j.download_url) {
@@ -538,7 +725,34 @@ function updateCard(card, j) {
     downloadBtn.remove();
   }
 
-  if (j.preview_url && !card.querySelector('video')) {
+  let reapplyBtn = card.querySelector('.reapply-btn');
+  if (!reapplyBtn) {
+    reapplyBtn = document.createElement('button');
+    reapplyBtn.type = 'button';
+    reapplyBtn.className = 'reapply-btn';
+    reapplyBtn.textContent = 'Re-run / Adjust';
+    reapplyBtn.dataset.reapply = j.id;
+    reapplyBtn.dataset.name = j.name;
+    const delBtn = card.querySelector('[data-del]');
+    if (delBtn) delBtn.before(reapplyBtn);
+    else card.querySelector('.row').appendChild(reapplyBtn);
+  } else {
+    reapplyBtn.dataset.reapply = j.id;
+    reapplyBtn.dataset.name = j.name;
+  }
+
+  if (j.status === 'preview_ready') {
+    if (!card.querySelector('.preview-container')) {
+      const prevVideo = card.querySelector('video');
+      if (prevVideo) prevVideo.remove();
+      const prevSmall = card.querySelector('small');
+      if (prevSmall) prevSmall.remove();
+      const err = card.querySelector('pre');
+      const grid = createPreviewGrid(j);
+      if (err) card.insertBefore(grid, err);
+      else card.appendChild(grid);
+    }
+  } else if (j.preview_url && !card.querySelector('video')) {
     const video = document.createElement('video');
     video.src = j.preview_url;
     video.controls = true;
@@ -618,12 +832,56 @@ async function refresh() {
 }
 
 $('#jobs').addEventListener('click', async e => {
-  const btn = e.target.closest('[data-del]');
-  if (!btn) return;
-  const id = btn.dataset.del;
-  if (confirm('Delete ' + id + '?')) {
-    await api('DELETE', '/jobs/' + id);
-    refresh();
+  const delBtn = e.target.closest('[data-del]');
+  if (delBtn) {
+    const id = delBtn.dataset.del;
+    if (confirm('Delete ' + id + '?')) {
+      await api('DELETE', '/jobs/' + id);
+      refresh();
+    }
+    return;
+  }
+
+  const fullPassBtn = e.target.closest('.btn-full-pass');
+  if (fullPassBtn) {
+    const sourceId = fullPassBtn.dataset.sourceId;
+    const profId = fullPassBtn.dataset.profile;
+    const profParams = PRESETS[profId]?.params || null;
+    fullPassBtn.disabled = true;
+    fullPassBtn.textContent = 'Queueing...';
+    try {
+      await api('POST', '/jobs', {
+        source_job_id: sourceId,
+        mode: 'full',
+        vidstab: profParams,
+        downscale: !$('#dsWrap').hidden && $('#downscale').checked
+      });
+      refresh();
+    } catch (err) {
+      alert('Failed to start full pass: ' + err.message);
+      fullPassBtn.disabled = false;
+      fullPassBtn.textContent = 'Full Pass';
+    }
+    return;
+  }
+
+  const customizeBtn = e.target.closest('.btn-customize-pass');
+  if (customizeBtn) {
+    const sourceId = customizeBtn.dataset.sourceId;
+    const profId = customizeBtn.dataset.profile;
+    const filename = customizeBtn.dataset.name;
+    const profParams = PRESETS[profId]?.params || null;
+    setReapplyMode(sourceId, filename, profParams);
+    if (profId) setActivePreset(profId);
+    return;
+  }
+
+  const reapplyBtn = e.target.closest('.reapply-btn');
+  if (reapplyBtn) {
+    const sourceId = reapplyBtn.dataset.reapply;
+    const filename = reapplyBtn.dataset.name;
+    setReapplyMode(sourceId, filename);
+    return;
   }
 });
 refresh();
