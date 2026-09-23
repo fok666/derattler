@@ -1,5 +1,5 @@
 """S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
-import datetime as dt, json, os, shutil, subprocess, time, urllib.parse
+import datetime as dt, json, os, random, re, shutil, subprocess, tempfile, time, urllib.parse
 try:
     import boto3
 except ImportError:
@@ -7,7 +7,7 @@ except ImportError:
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg")) else (shutil.which("ffmpeg") or "ffmpeg"))
 MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
-FF_LOG = os.environ.get("FF_LOG", "/tmp/ffmpeg.log")  # EC2 tails this into the instance log
+FF_LOG = os.environ.get("FF_LOG", os.path.join(tempfile.gettempdir(), "ffmpeg.log"))  # EC2 tails this into the instance log
 
 DEFAULT_VIDSTAB = {
     "shakiness": 8,
@@ -226,6 +226,78 @@ def stabilize(src, out, preview, deadline, downscale=False, vidstab=None):
           "-filter_complex", "[0:v]scale=-2:480,setsar=1[a];[1:v]scale=-2:480,setsar=1[b];[a][b]hstack",
           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
           "-movflags", "+faststart", preview], left())
+
+
+def probe_duration(src):
+    cmd = [FFMPEG, "-i", src]
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", p.stderr)
+    if m:
+        h, m_, s = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        return h * 3600 + m_ * 60 + s
+    return 0.0
+
+
+def extract_sample(src, dst, start_s, duration_s=5.0):
+    cmd = [FFMPEG, "-y", "-ss", str(max(0.0, start_s)), "-t", str(duration_s), "-i", src,
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac",
+           "-movflags", "+faststart", dst]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+
+
+def generate_previews(src, workdir, outp, bucket, profiles, downscale=False, deadline=None, s3=None):
+    if deadline is None:
+        deadline = time.monotonic() + 3600
+    left = lambda: max(1.0, deadline - time.monotonic())
+
+    total_dur = probe_duration(src)
+    if total_dur > 5.5:
+        start_s = round(random.uniform(0.0, total_dur - 5.0), 2)
+    else:
+        start_s = 0.0
+
+    orig_sample = os.path.join(workdir, "sample_orig.mp4")
+    extract_sample(src, orig_sample, start_s, 5.0)
+
+    all_presets = load_presets()
+    manifest_profiles = []
+
+    for prof_id in profiles:
+        prof_data = all_presets.get(prof_id)
+        if not prof_data:
+            continue
+        params = prof_data.get("params", prof_data)
+        label = prof_data.get("label", prof_id)
+
+        trf = os.path.join(workdir, f"sample_{prof_id}.trf")
+        out_prof = os.path.join(workdir, f"sample_{prof_id}.mp4")
+
+        det_filter, trf_filter = build_vidstab_filters(trf, params, downscale=downscale)
+        _run(f"preview {prof_id} pass 1 detect", [FFMPEG, "-y", "-i", orig_sample, "-vf", det_filter, "-f", "null", "-"], left())
+        _run(f"preview {prof_id} pass 2 transform", [FFMPEG, "-y", "-i", orig_sample, "-vf", trf_filter,
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-movflags", "+faststart", out_prof], left())
+
+        manifest_profiles.append({"id": prof_id, "label": label, "params": params})
+
+    manifest = {
+        "sample_start_s": start_s,
+        "sample_duration_s": 5.0,
+        "total_duration_s": total_dur,
+        "profiles": manifest_profiles
+    }
+    manifest_path = os.path.join(workdir, "preview_manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f)
+
+    if s3 is not None:
+        s3.upload_file(orig_sample, bucket, outp + "sample_orig.mp4", ExtraArgs={"ContentType": "video/mp4"})
+        for p in manifest_profiles:
+            p_file = os.path.join(workdir, f"sample_{p['id']}.mp4")
+            if os.path.exists(p_file):
+                s3.upload_file(p_file, bucket, outp + f"sample_{p['id']}.mp4", ExtraArgs={"ContentType": "video/mp4"})
+        s3.upload_file(manifest_path, bucket, outp + "preview_manifest.json", ExtraArgs={"ContentType": "application/json"})
+        s3.put_object(Bucket=bucket, Key=outp + "previews_done", Body=b"")
 
 
 def handler(event, context):

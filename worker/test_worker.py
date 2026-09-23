@@ -1,6 +1,8 @@
-import os, subprocess, sys, tempfile, time, unittest
+import json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import handler
 from handler import FFMPEG, stabilize
+handler.FF_LOG = os.path.join(tempfile.gettempdir(), f"ffmpeg_test_{os.getpid()}.log")
 
 
 class StabilizeTest(unittest.TestCase):
@@ -219,7 +221,47 @@ class EnqueueTest(unittest.TestCase):
         self.assertEqual(body["key"], "in/20260922-120000-abcd/video.mp4")
 
 
+class PreviewGenerationTest(unittest.TestCase):
+    def test_probe_duration_and_extract_sample(self):
+        d = tempfile.mkdtemp()
+        src, sample = f"{d}/shaky.mp4", f"{d}/sample.mp4"
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=7",
+                        "-pix_fmt", "yuv420p", src], check=True, capture_output=True)
+        dur = handler.probe_duration(src)
+        self.assertAlmostEqual(dur, 7.0, delta=0.5)
+
+        handler.extract_sample(src, sample, start_s=1.0, duration_s=5.0)
+        sample_dur = handler.probe_duration(sample)
+        self.assertAlmostEqual(sample_dur, 5.0, delta=0.5)
+
+    def test_generate_previews_creates_manifest_and_profiles(self):
+        d = tempfile.mkdtemp()
+        src = f"{d}/shaky.mp4"
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=6",
+                        "-vf", "crop=300:220:10+5*sin(n/2):10+5*cos(n/3)", "-pix_fmt", "yuv420p", src],
+                       check=True, capture_output=True)
+        mock_s3 = unittest.mock.MagicMock()
+        handler.generate_previews(src, d, "out/job-test/", "test-bucket",
+                                  profiles=["handheld", "mild"], deadline=time.monotonic() + 120, s3=mock_s3)
+        self.assertTrue(os.path.exists(f"{d}/sample_orig.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/sample_handheld.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/sample_mild.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/preview_manifest.json"))
+        with open(f"{d}/preview_manifest.json") as f:
+            manifest = json.load(f)
+        self.assertEqual(len(manifest["profiles"]), 2)
+        self.assertAlmostEqual(manifest["sample_duration_s"], 5.0)
+
+        uploaded_keys = [call.args[2] for call in mock_s3.upload_file.call_args_list]
+        self.assertIn("out/job-test/sample_orig.mp4", uploaded_keys)
+        self.assertIn("out/job-test/sample_handheld.mp4", uploaded_keys)
+        self.assertIn("out/job-test/sample_mild.mp4", uploaded_keys)
+        self.assertIn("out/job-test/preview_manifest.json", uploaded_keys)
+        mock_s3.put_object.assert_any_call(Bucket="test-bucket", Key="out/job-test/previews_done", Body=b"")
+
+
 if __name__ == "__main__":
     unittest.main()
+
 
 
