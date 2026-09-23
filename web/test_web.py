@@ -119,6 +119,8 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual(handler.derive({"started": ago(1)}, NOW), ("processing", None))
         self.assertEqual(handler.derive({"started": ago(3), "stabilized.mp4": ago(0), "preview.mp4": ago(0)}, NOW), ("done", None))
         self.assertEqual(handler.derive({"started": ago(3), "error.txt": ago(0)}, NOW), ("failed", None))
+        self.assertEqual(handler.derive({"started": ago(3), "stabilized.mp4": ago(0), "error.txt": ago(0)}, NOW), ("done", None))
+        self.assertEqual(handler.derive({"started": ago(3), "previews_done": ago(0), "error.txt": ago(0)}, NOW), ("preview_ready", None))
         status, err = handler.derive({"started": ago(20)}, NOW)
         self.assertEqual(status, "failed")
         self.assertIn("stopped reporting", err)

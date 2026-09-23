@@ -86,12 +86,12 @@ def calculate_actual(backend, out, now, job_id=None):
 
 def derive(out, now):
     """out = {filename: LastModified} under out/{id}/. Returns (status, error_text_or_None). Pure."""
-    if "error.txt" in out:
-        return "failed", None  # caller fetches the text
     if "stabilized.mp4" in out:
         return "done", None
     if "previews_done" in out:
         return "preview_ready", None
+    if "error.txt" in out:
+        return "failed", None  # caller fetches the text
     last_ping = out.get("heartbeat") or out.get("started")
     if last_ping:
         if (now - last_ping).total_seconds() > STALE_S:

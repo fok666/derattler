@@ -339,6 +339,7 @@ resource "aws_lambda_function" "worker" {
   reserved_concurrent_executions = 2
   environment {
     variables = {
+      BUCKET               = aws_s3_bucket.b.id
       INSTANCE_TYPE        = var.instance_type
       INSTANCE_PROFILE_ARN = aws_iam_instance_profile.instance.arn
       SECURITY_GROUP_ID    = aws_security_group.instance.id

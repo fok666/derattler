@@ -89,7 +89,7 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
     vis_thread.start()
     hb_thread.start()
 
-    workdir = os.path.join(tempfile.gettempdir(), job_id)
+    workdir = os.path.join(tempfile.gettempdir(), f"{job_id}-{cpu_id}")
     os.makedirs(workdir, exist_ok=True)
     ext = os.path.splitext(key)[1]
     src = f"{workdir}/in{ext}"
@@ -98,6 +98,12 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
     outp = f"out/{job_id}/"
 
     try:
+        # Clear any stale error.txt for this job so retries don't falsely report failure
+        try:
+            s3.delete_object(Bucket=bucket, Key=outp + "error.txt")
+        except Exception:
+            pass
+
         handler._log(f"job {job_id}: downloading s3://{bucket}/{key} (cpu={cpu_id})")
         s3.download_file(bucket, key, src)
 
@@ -144,14 +150,17 @@ def main(queue_url, bucket, region):
     sqs = boto3.client("sqs", region_name=region)
 
     idle_count = 0
-    futures = {}  # Future -> cpu_id
+    futures = {}  # Future -> (cpu_id, job_id)
+    active_jobs = set()
 
     with ProcessPoolExecutor(max_workers=ncpus) as pool:
         while True:
             # Reap completed futures
             done = [f for f in futures if f.done()]
             for f in done:
-                cpu_id = futures.pop(f)
+                cpu_id, job_id = futures.pop(f)
+                if job_id:
+                    active_jobs.discard(job_id)
                 cpus.release(cpu_id)
                 try:
                     f.result()  # propagate logging of any unhandled exception
@@ -187,14 +196,30 @@ def main(queue_url, bucket, region):
 
             idle_count = 0
             for msg in msgs:
+                try:
+                    body = json.loads(msg["Body"])
+                    job_id = body.get("job_id")
+                except Exception:
+                    job_id = None
+
+                if job_id and job_id in active_jobs:
+                    handler._log(f"job {job_id}: already active on this worker, deleting duplicate message")
+                    try:
+                        sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=msg["ReceiptHandle"])
+                    except Exception as e:
+                        handler._log(f"failed to delete duplicate message for {job_id}: {e}")
+                    continue
+
                 cpu_id = cpus.allocate()
                 if cpu_id is None:
                     # Shouldn't happen since we limited MaxNumberOfMessages to avail,
                     # but be safe — the message will become visible again after timeout
                     handler._log("no free CPU for message, skipping")
                     break
+                if job_id:
+                    active_jobs.add(job_id)
                 fut = pool.submit(process_job, msg, cpu_id, queue_url, bucket, region)
-                futures[fut] = cpu_id
+                futures[fut] = (cpu_id, job_id)
 
     handler._log("sqs_worker exiting")
 

@@ -87,8 +87,11 @@ export AWS_DEFAULT_REGION={region}
 B={bucket}
 cd /tmp || exit 1
 log "starting SQS worker"
-dnf install -y -q amazon-cloudwatch-agent >/dev/null 2>&1 &&
-  amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c ssm:{cw_param} >/dev/null ||
+dnf install -y -q amazon-cloudwatch-agent python3-boto3 >/dev/null 2>&1 || (dnf install -y -q amazon-cloudwatch-agent python3-pip >/dev/null 2>&1 && pip3 install -q boto3)
+if ! python3 -c "import boto3" >/dev/null 2>&1; then
+  dnf install -y -q python3-pip >/dev/null 2>&1 && pip3 install -q boto3
+fi
+amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c ssm:{cw_param} >/dev/null 2>&1 ||
   log "no CloudWatch agent; this log stays in /var/log/cloud-init-output.log"
 aws s3 cp --no-progress s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . && chmod +x ffmpeg
 export FFMPEG=/tmp/ffmpeg
@@ -99,16 +102,17 @@ log "sqs_worker.py exited"
 """
 
 
-def launch(queue_url):
+def launch(queue_url, bucket=None):
     """Start a spot instance running the SQS worker daemon; fall back to on-demand once."""
     ec2 = boto3.client("ec2")
     import secrets
     tag_id = secrets.token_hex(2)
+    b = bucket or os.environ.get("BUCKET", "")
     params = dict(
         ImageId="resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
         InstanceType=os.environ["INSTANCE_TYPE"], MinCount=1, MaxCount=1,
         UserData=USER_DATA.format(
-            bucket=os.environ.get("BUCKET", ""),
+            bucket=b,
             queue_url=queue_url,
             code_key=os.environ["CODE_KEY"],
             region=os.environ["AWS_REGION"],
@@ -137,7 +141,7 @@ def launch(queue_url):
 INITIALIZING_WINDOW_S = 90  # instances launched within 90s are still booting / initializing user-data
 
 
-def ensure_workers(queue_url):
+def ensure_workers(queue_url, bucket=None):
     """Check active worker instances vs queue depth; launch a new instance if needed, watching initialization."""
     ec2 = boto3.client("ec2")
     sqs = boto3.client("sqs")
@@ -164,8 +168,8 @@ def ensure_workers(queue_url):
             initializing.append((i.get("InstanceId"), state_name, age_s))
 
     # Check queue depth
-    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["ApproximateNumberOfMessagesVisible"])
-    pending = int(attrs["Attributes"].get("ApproximateNumberOfMessagesVisible", "0"))
+    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["ApproximateNumberOfMessages"])
+    pending = int(attrs["Attributes"].get("ApproximateNumberOfMessages", "0"))
 
     _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs, {len(initializing)} initializing), {pending} pending jobs, max {max_instances}")
 
@@ -175,7 +179,7 @@ def ensure_workers(queue_url):
 
     if pending > active_vcpus and instance_count < max_instances:
         _log("launching new worker instance")
-        launch(queue_url)
+        launch(queue_url, bucket=bucket)
 
 
 def enqueue_and_ensure(bucket, key, job):
@@ -188,7 +192,7 @@ def enqueue_and_ensure(bucket, key, job):
     )
     _log(f"job {job}: enqueued to SQS")
     try:
-        ensure_workers(queue_url)
+        ensure_workers(queue_url, bucket=bucket)
     except Exception as e:
         _log(f"ensure_workers failed: {e}")
 
@@ -304,6 +308,8 @@ def handler(event, context):
     s3 = boto3.client("s3")
     rec = event["Records"][0]["s3"]
     bucket, key = rec["bucket"]["name"], urllib.parse.unquote_plus(rec["object"]["key"])
+    if not os.environ.get("BUCKET"):
+        os.environ["BUCKET"] = bucket
     parts = key.split("/")
     job = parts[1] if len(parts) > 1 else key
     outp = f"out/{job}/"

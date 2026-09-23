@@ -97,5 +97,41 @@ class IdleShutdownTest(unittest.TestCase):
         self.assertEqual(sqs_worker.IDLE_POLLS_BEFORE_SHUTDOWN, 2)
 
 
+class DuplicateJobHandlingTest(unittest.TestCase):
+    @patch("sqs_worker.time.sleep", return_value=None)
+    @patch("sqs_worker.ProcessPoolExecutor")
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_duplicate_message_is_deleted_when_job_already_active(self, mock_handler, mock_boto3, mock_pool_cls, mock_sleep):
+        import sqs_worker
+        mock_sqs = MagicMock()
+        mock_boto3.client.return_value = mock_sqs
+
+        mock_pool = MagicMock()
+        mock_pool_cls.return_value.__enter__.return_value = mock_pool
+
+        # Mock future that completes
+        mock_future = MagicMock()
+        mock_future.done.return_value = True
+        mock_pool.submit.return_value = mock_future
+
+        # First receive returns a batch containing duplicate job1 messages, second and third empty -> shutdown
+        mock_sqs.receive_message.side_effect = [
+            {"Messages": [
+                {"Body": json.dumps({"job_id": "job1", "key": "in/job1/v.mp4"}), "ReceiptHandle": "rh1"},
+                {"Body": json.dumps({"job_id": "job1", "key": "in/job1/v.mp4"}), "ReceiptHandle": "rh2"},
+            ]},
+            {"Messages": []},
+            {"Messages": []},
+        ]
+
+        sqs_worker.main("https://sqs/q", "test-bucket", "eu-west-1")
+
+        # mock_pool.submit should only be called once for job1
+        self.assertEqual(mock_pool.submit.call_count, 1)
+        # rh2 should be deleted directly because it was duplicate
+        mock_sqs.delete_message.assert_called_with(QueueUrl="https://sqs/q", ReceiptHandle="rh2")
+
+
 if __name__ == "__main__":
     unittest.main()

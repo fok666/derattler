@@ -100,7 +100,7 @@ class EnqueueTest(unittest.TestCase):
         mock_sqs = unittest.mock.MagicMock()
         mock_ec2 = unittest.mock.MagicMock()
         mock_ec2.describe_instances.return_value = {"Reservations": []}
-        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "1"}}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "1"}}
         mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-test"}]}
         mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
 
@@ -109,6 +109,8 @@ class EnqueueTest(unittest.TestCase):
         body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
         self.assertEqual(body["job_id"], "job1")
         self.assertEqual(body["bucket"], "mybucket")
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
+        self.assertIn("B=mybucket", mock_ec2.run_instances.call_args[1]["UserData"])
 
     @unittest.mock.patch.dict(os.environ, {
         "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
@@ -130,7 +132,7 @@ class EnqueueTest(unittest.TestCase):
                 "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
             }]
         }]}
-        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "5"}}
         mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
 
         handler.ensure_workers("https://sqs/q")
@@ -157,7 +159,7 @@ class EnqueueTest(unittest.TestCase):
                 "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
             }]
         }]}
-        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "5"}}
         mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
 
         handler.ensure_workers("https://sqs/q")
@@ -184,12 +186,13 @@ class EnqueueTest(unittest.TestCase):
                 "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 2},
             }]
         }]}
-        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "5"}}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "5"}}
         mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-new"}]}
         mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
 
         handler.ensure_workers("https://sqs/q")
         mock_ec2.run_instances.assert_called_once()
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
 
     @unittest.mock.patch.dict(os.environ, {
         "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
@@ -205,7 +208,7 @@ class EnqueueTest(unittest.TestCase):
         mock_sqs = unittest.mock.MagicMock()
         mock_ec2 = unittest.mock.MagicMock()
         mock_ec2.describe_instances.return_value = {"Reservations": []}
-        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessagesVisible": "1"}}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "1"}}
         mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-test"}]}
         mock_boto3.client.side_effect = lambda svc: {"s3": mock_s3, "sqs": mock_sqs, "ec2": mock_ec2}[svc]
 
@@ -219,6 +222,8 @@ class EnqueueTest(unittest.TestCase):
         body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
         self.assertEqual(body["job_id"], "20260922-120000-abcd")
         self.assertEqual(body["key"], "in/20260922-120000-abcd/video.mp4")
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
+        self.assertIn("B=test-b", mock_ec2.run_instances.call_args[1]["UserData"])
 
 
 class PreviewGenerationTest(unittest.TestCase):
