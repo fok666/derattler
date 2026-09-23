@@ -1,4 +1,5 @@
 import json, os, sys, unittest
+from unittest.mock import MagicMock
 
 # Add derattler root and packages to path
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
