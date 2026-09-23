@@ -233,7 +233,22 @@ def validate_vidstab(raw):
     return res
 
 
-def create_job(filename, backend=None, downscale=False, vidstab=None, duration=None, width=None, height=None):
+def validate_profiles(profiles):
+    if not profiles:
+        return ["handheld", "mild", "action"]
+    if isinstance(profiles, str):
+        profiles = [p.strip() for p in profiles.split(",") if p.strip()]
+    if not isinstance(profiles, list):
+        raise ValueError("profiles must be a list of strings")
+    known = set(load_presets().keys())
+    for p in profiles:
+        if p not in known:
+            raise ValueError(f"unknown profile: {p}")
+    return profiles
+
+
+def create_job(filename, backend=None, downscale=False, vidstab=None, duration=None, width=None, height=None,
+               mode=None, profiles=None):
     name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
     job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
     prefix = "in"  # all clips go to in/ -> SQS -> spot instance
@@ -242,10 +257,18 @@ def create_job(filename, backend=None, downscale=False, vidstab=None, duration=N
     if downscale:  # worker reads this object metadata and scales the stabilized output to 1080p
         fields["x-amz-meta-downscale"] = "1080p"
         conditions.append({"x-amz-meta-downscale": "1080p"})
-    validated_vs = validate_vidstab(vidstab)
-    vs_json = json.dumps(validated_vs, separators=(',', ':'))
-    fields["x-amz-meta-vidstab"] = vs_json
-    conditions.append({"x-amz-meta-vidstab": vs_json})
+    if mode == "preview":
+        valid_profiles = validate_profiles(profiles)
+        prof_str = ",".join(valid_profiles)
+        fields["x-amz-meta-mode"] = "preview"
+        conditions.append({"x-amz-meta-mode": "preview"})
+        fields["x-amz-meta-profiles"] = prof_str
+        conditions.append({"x-amz-meta-profiles": prof_str})
+    else:
+        validated_vs = validate_vidstab(vidstab)
+        vs_json = json.dumps(validated_vs, separators=(',', ':'))
+        fields["x-amz-meta-vidstab"] = vs_json
+        conditions.append({"x-amz-meta-vidstab": vs_json})
 
     if duration is not None and width is not None and height is not None:
         try:
@@ -291,7 +314,8 @@ def handler(event, context):
             return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"),
                                          bool(body.get("downscale")), body.get("vidstab"),
                                          duration=body.get("duration"), width=body.get("width"),
-                                         height=body.get("height")))
+                                         height=body.get("height"), mode=body.get("mode"),
+                                         profiles=body.get("profiles")))
         except ValueError as e:
             return _resp(400, {"error": str(e)})
     m = re.fullmatch(r"/jobs/(\d{8}-\d{6}-[0-9a-f]{4})", path)

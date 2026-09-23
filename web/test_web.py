@@ -305,5 +305,25 @@ class ListJobsTest(unittest.TestCase):
         self.assertEqual(res["backend"], "ec2")
 
 
+class PreviewJobTest(unittest.TestCase):
+    def test_create_preview_job_includes_preview_metadata_fields(self):
+        res = handler.create_job("clip.mp4", mode="preview", profiles=["handheld", "mild"])
+        fields = res["fields"]
+        self.assertEqual(fields.get("x-amz-meta-mode"), "preview")
+        self.assertEqual(fields.get("x-amz-meta-profiles"), "handheld,mild")
+
+    def test_create_preview_job_validates_profiles(self):
+        with self.assertRaises(ValueError) as ctx:
+            handler.create_job("clip.mp4", mode="preview", profiles=["invalid_preset_xyz"])
+        self.assertIn("unknown profile", str(ctx.exception).lower())
+
+    def test_create_preview_job_defaults_profiles_when_empty(self):
+        res = handler.create_job("clip.mp4", mode="preview")
+        fields = res["fields"]
+        self.assertEqual(fields.get("x-amz-meta-mode"), "preview")
+        self.assertEqual(fields.get("x-amz-meta-profiles"), "handheld,mild,action")
+
+
 if __name__ == "__main__":
     unittest.main()
+
