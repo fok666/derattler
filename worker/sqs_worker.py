@@ -103,20 +103,29 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
 
         meta = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {})
         downscale = meta.get("downscale") == "1080p"
-        vidstab = None
-        if "vidstab" in meta:
-            try:
-                vidstab = json.loads(meta["vidstab"])
-            except Exception as e:
-                handler._log(f"job {job_id}: bad vidstab metadata: {e}")
-
+        mode = meta.get("mode", "full")
         deadline = time.monotonic() + JOB_DEADLINE_S
-        handler.stabilize(src, out, preview, deadline, downscale=downscale, vidstab=vidstab)
 
-        handler._log(f"job {job_id}: uploading results")
-        for f in (out, preview):
-            s3.upload_file(f, bucket, outp + os.path.basename(f), ExtraArgs={"ContentType": "video/mp4"})
-        handler._log(f"job {job_id}: done")
+        if mode == "preview":
+            profiles_raw = meta.get("profiles", "handheld,mild,action")
+            profiles = [p.strip() for p in profiles_raw.split(",") if p.strip()]
+            handler._log(f"job {job_id}: generating previews for profiles: {profiles}")
+            handler.generate_previews(src, workdir, outp, bucket, profiles, downscale=downscale, deadline=deadline, s3=s3)
+            handler._log(f"job {job_id}: done")
+        else:
+            vidstab = None
+            if "vidstab" in meta:
+                try:
+                    vidstab = json.loads(meta["vidstab"])
+                except Exception as e:
+                    handler._log(f"job {job_id}: bad vidstab metadata: {e}")
+
+            handler.stabilize(src, out, preview, deadline, downscale=downscale, vidstab=vidstab)
+
+            handler._log(f"job {job_id}: uploading results")
+            for f in (out, preview):
+                s3.upload_file(f, bucket, outp + os.path.basename(f), ExtraArgs={"ContentType": "video/mp4"})
+            handler._log(f"job {job_id}: done")
     except Exception as e:
         handler._log(f"job {job_id}: failed: {str(e)[-500:]}")
         s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=str(e).encode()[:4000])

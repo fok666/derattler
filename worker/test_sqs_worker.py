@@ -49,6 +49,25 @@ class ProcessJobTest(unittest.TestCase):
 
     @patch("sqs_worker.boto3")
     @patch("sqs_worker.handler")
+    def test_preview_mode_path(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+        mock_s3.head_object.return_value = {"Metadata": {"mode": "preview", "profiles": "handheld,action"}}
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "in/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        mock_handler.generate_previews.assert_called_once()
+        mock_handler.stabilize.assert_not_called()
+        mock_sqs.delete_message.assert_called_once_with(QueueUrl="https://sqs/q", ReceiptHandle="rh1")
+
+
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
     def test_failure_writes_error_and_deletes_message(self, mock_handler, mock_boto3):
         from sqs_worker import process_job
         mock_s3 = MagicMock()
