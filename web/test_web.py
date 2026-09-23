@@ -323,7 +323,72 @@ class PreviewJobTest(unittest.TestCase):
         self.assertEqual(fields.get("x-amz-meta-mode"), "preview")
         self.assertEqual(fields.get("x-amz-meta-profiles"), "handheld,mild,action")
 
+    def test_derive_returns_preview_ready_when_previews_done_exists(self):
+        out = {"started": NOW, "previews_done": NOW}
+        status, err = handler.derive(out, NOW)
+        self.assertEqual(status, "preview_ready")
+        self.assertIsNone(err)
+
+    @patch.object(handler.s3, "copy_object")
+    @patch.object(handler.s3, "put_object")
+    @patch.object(handler.s3, "list_objects_v2")
+    def test_reapply_job_copies_s3_object_with_new_metadata(self, mock_list, mock_put, mock_copy):
+        mock_list.return_value = {
+            "Contents": [{"Key": "in/20260920-120000-abcd/myvideo.mp4"}]
+        }
+        res = handler.reapply_job("20260920-120000-abcd", vidstab={"shakiness": 5})
+        self.assertEqual(res["status"], "queued")
+        self.assertEqual(res["name"], "myvideo.mp4")
+        self.assertEqual(res["source_job_id"], "20260920-120000-abcd")
+        mock_copy.assert_called_once()
+        copy_args = mock_copy.call_args[1]
+        self.assertEqual(copy_args["CopySource"], {"Bucket": "test-bucket", "Key": "in/20260920-120000-abcd/myvideo.mp4"})
+        self.assertIn("vidstab", copy_args["Metadata"])
+
+    def test_reapply_job_validates_source_id(self):
+        with self.assertRaises(ValueError):
+            handler.reapply_job("invalid-id-format")
+
+    @patch.object(handler.s3, "get_object")
+    @patch.object(handler.s3, "get_paginator")
+    def test_list_jobs_includes_preview_ready_details(self, mock_paginator, mock_get):
+        job_id = "20260920-120000-abcd"
+        mock_page = {
+            "Contents": [
+                {"Key": f"in/{job_id}/myvideo.mp4", "Size": 1000, "LastModified": NOW},
+                {"Key": f"out/{job_id}/started", "LastModified": ago(5)},
+                {"Key": f"out/{job_id}/previews_done", "LastModified": ago(1)},
+                {"Key": f"out/{job_id}/sample_orig.mp4", "LastModified": ago(1)},
+                {"Key": f"out/{job_id}/sample_handheld.mp4", "LastModified": ago(1)},
+                {"Key": f"out/{job_id}/preview_manifest.json", "LastModified": ago(1)},
+            ]
+        }
+        paginator_instance = MagicMock()
+        paginator_instance.paginate.return_value = [mock_page]
+        mock_paginator.return_value = paginator_instance
+
+        manifest_data = {
+            "sample_start_s": 12.0,
+            "sample_duration_s": 5.0,
+            "profiles": [{"id": "handheld", "label": "Handheld (Balanced)", "params": {"shakiness": 8}}]
+        }
+        mock_body = MagicMock()
+        mock_body.read.return_value = json.dumps(manifest_data).encode()
+        mock_get.return_value = {"Body": mock_body}
+
+        with patch.object(handler, "_presign", side_effect=lambda key, **p: f"https://example.com/{key}"):
+            jobs = handler.list_jobs()
+
+        self.assertEqual(len(jobs), 1)
+        j = jobs[0]
+        self.assertEqual(j["status"], "preview_ready")
+        self.assertEqual(j["orig_url"], f"https://example.com/out/{job_id}/sample_orig.mp4")
+        self.assertEqual(len(j["previews"]), 1)
+        self.assertEqual(j["previews"][0]["id"], "handheld")
+        self.assertEqual(j["sample_start_s"], 12.0)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

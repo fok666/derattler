@@ -90,6 +90,8 @@ def derive(out, now):
         return "failed", None  # caller fetches the text
     if "stabilized.mp4" in out:
         return "done", None
+    if "previews_done" in out:
+        return "preview_ready", None
     last_ping = out.get("heartbeat") or out.get("started")
     if last_ping:
         if (now - last_ping).total_seconds() > STALE_S:
@@ -116,6 +118,8 @@ def list_jobs():
                 j["size"] = o.get("Size", 0)
             elif p[0] == "out":
                 j["out"][p[2]] = o["LastModified"]
+                if p[2].startswith("source_"):
+                    j["source_job_id"] = p[2][len("source_"):]
                 if p[2].startswith("meta_"):
                     m = re.match(r"meta_(\d+)s_(\d+)x(\d+)(_ds)?", p[2])
                     if m:
@@ -149,8 +153,42 @@ def list_jobs():
             "actual_duration_s": act_dur,
             "actual_cost_usd": act_cost if status == "done" else None,
         }
+        if "source_job_id" in j:
+            r["source_job_id"] = j["source_job_id"]
         if status == "failed":
             r["error"] = err or s3.get_object(Bucket=BUCKET, Key=f"out/{j['id']}/error.txt")["Body"].read().decode()[:4000]
+        if status == "preview_ready":
+            manifest = None
+            if "preview_manifest.json" in j["out"]:
+                try:
+                    obj = s3.get_object(Bucket=BUCKET, Key=f"out/{j['id']}/preview_manifest.json")
+                    manifest = json.loads(obj["Body"].read().decode())
+                except Exception:
+                    manifest = None
+            r["orig_url"] = _presign(f"out/{j['id']}/sample_orig.mp4")
+            r["sample_start_s"] = manifest.get("sample_start_s", 0.0) if manifest else 0.0
+            r["sample_duration_s"] = manifest.get("sample_duration_s", 5.0) if manifest else 5.0
+            previews = []
+            if manifest and "profiles" in manifest:
+                for p in manifest["profiles"]:
+                    pid = p["id"]
+                    previews.append({
+                        "id": pid,
+                        "label": p.get("label", pid),
+                        "params": p.get("params"),
+                        "url": _presign(f"out/{j['id']}/sample_{pid}.mp4")
+                    })
+            else:
+                for k in sorted(j["out"].keys()):
+                    m = re.match(r"^sample_([a-zA-Z0-9_-]+)\.mp4$", k)
+                    if m and m.group(1) != "orig":
+                        pid = m.group(1)
+                        previews.append({
+                            "id": pid,
+                            "label": pid,
+                            "url": _presign(f"out/{j['id']}/{k}")
+                        })
+            r["previews"] = previews
         if status == "done":
             r["preview_url"] = _presign(f"out/{j['id']}/preview.mp4")
             r["download_url"] = _presign(f"out/{j['id']}/stabilized.mp4",
@@ -285,6 +323,40 @@ def create_job(filename, backend=None, downscale=False, vidstab=None, duration=N
     return {"id": job_id, "backend": "ec2", **post}
 
 
+def reapply_job(source_job_id, backend=None, downscale=False, vidstab=None, mode=None, profiles=None):
+    if not isinstance(source_job_id, str) or not JOB_ID.fullmatch(source_job_id):
+        raise ValueError(f"invalid source job ID: {source_job_id}")
+    resp = s3.list_objects_v2(Bucket=BUCKET, Prefix=f"in/{source_job_id}/")
+    contents = resp.get("Contents", [])
+    if not contents:
+        raise ValueError(f"source job {source_job_id} input file not found or expired")
+    src_key = contents[0]["Key"]
+    filename = os.path.basename(src_key)
+
+    new_job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
+    dst_key = f"in/{new_job_id}/{filename}"
+
+    meta = {"source-job": source_job_id}
+    if downscale:
+        meta["downscale"] = "1080p"
+    if mode == "preview":
+        meta["mode"] = "preview"
+        meta["profiles"] = ",".join(validate_profiles(profiles))
+    else:
+        validated_vs = validate_vidstab(vidstab)
+        meta["vidstab"] = json.dumps(validated_vs, separators=(',', ':'))
+
+    s3.copy_object(
+        Bucket=BUCKET,
+        CopySource={"Bucket": BUCKET, "Key": src_key},
+        Key=dst_key,
+        Metadata=meta,
+        MetadataDirective="REPLACE"
+    )
+    s3.put_object(Bucket=BUCKET, Key=f"out/{new_job_id}/source_{source_job_id}", Body=b"")
+    return {"id": new_job_id, "status": "queued", "name": filename, "source_job_id": source_job_id, "backend": "ec2"}
+
+
 def delete_job(job_id):
     for prefix in (f"in/{job_id}/", f"long/{job_id}/", f"out/{job_id}/"):
         keys = [{"Key": o["Key"]} for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
@@ -311,6 +383,12 @@ def handler(event, context):
         raw = event.get("body") or "{}"
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
         try:
+            if body.get("source_job_id"):
+                return _resp(200, reapply_job(body["source_job_id"], backend=body.get("backend"),
+                                              downscale=bool(body.get("downscale")),
+                                              vidstab=body.get("vidstab"),
+                                              mode=body.get("mode"),
+                                              profiles=body.get("profiles")))
             return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"),
                                          bool(body.get("downscale")), body.get("vidstab"),
                                          duration=body.get("duration"), width=body.get("width"),
