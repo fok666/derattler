@@ -9,3 +9,4 @@ tests/**/*.mp4
 tests/**/*.trf
 tests/*.mp4
 .superpowers/
+.DS_Store
