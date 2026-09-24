@@ -65,6 +65,45 @@ class ProcessJobTest(unittest.TestCase):
         mock_handler.stabilize.assert_not_called()
         mock_sqs.delete_message.assert_called_once_with(QueueUrl="https://sqs/q", ReceiptHandle="rh1")
 
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_preview_mode_with_start_time_and_custom_profiles(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+        mock_s3.head_object.return_value = {"Metadata": {"mode": "preview", "sample-start": "12.5"}}
+        mock_body = MagicMock()
+        mock_body.read.return_value = json.dumps([{"id": "c1", "engine": "deshake", "params": {}}]).encode()
+        mock_s3.get_object.return_value = {"Body": mock_body}
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "in/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        mock_handler.generate_previews.assert_called_once()
+        kw = mock_handler.generate_previews.call_args[1]
+        self.assertEqual(kw["start_s"], 12.5)
+
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_full_mode_with_deshake_engine(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+        mock_s3.head_object.return_value = {"Metadata": {"mode": "full", "engine": "deshake", "params": json.dumps({"rx": 32})}}
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "in/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        mock_handler.stabilize_deshake.assert_called_once()
+        mock_handler.stabilize.assert_not_called()
+        self.assertEqual(mock_handler.stabilize_deshake.call_args[1]["params"], {"rx": 32})
+
 
     @patch("sqs_worker.boto3")
     @patch("sqs_worker.handler")

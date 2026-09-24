@@ -324,6 +324,43 @@ class PreviewGenerationTest(unittest.TestCase):
         self.assertIn("out/job-test/preview_manifest.json", uploaded_keys)
         mock_s3.put_object.assert_any_call(Bucket="test-bucket", Key="out/job-test/previews_done", Body=b"")
 
+    def test_generate_previews_explicit_start_and_deshake(self):
+        d = tempfile.mkdtemp()
+        src = f"{d}/shaky.mp4"
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=6",
+                        "-vf", "crop=300:220:10+5*sin(n/2):10+5*cos(n/3)", "-pix_fmt", "yuv420p", src],
+                       check=True, capture_output=True)
+        mock_s3 = unittest.mock.MagicMock()
+        custom_ds = {
+            "id": "custom_fast",
+            "label": "Custom Fast",
+            "engine": "deshake",
+            "params": {"rx": 32, "ry": 32, "edge": "mirror", "blocksize": 16, "contrast": 100, "search": 0}
+        }
+        handler.generate_previews(src, d, "out/job-ds/", "test-bucket",
+                                  profiles=["handheld", custom_ds], start_s=0.5,
+                                  deadline=time.monotonic() + 120, s3=mock_s3)
+        self.assertTrue(os.path.exists(f"{d}/sample_orig.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/sample_handheld.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/sample_custom_fast.mp4"))
+        self.assertTrue(os.path.exists(f"{d}/preview_manifest.json"))
+        with open(f"{d}/preview_manifest.json") as f:
+            manifest = json.load(f)
+        self.assertEqual(manifest["sample_start_s"], 0.5)
+        self.assertEqual(len(manifest["profiles"]), 2)
+        ds_prof = [p for p in manifest["profiles"] if p["id"] == "custom_fast"][0]
+        self.assertEqual(ds_prof["engine"], "deshake")
+
+    def test_stabilize_deshake_produces_outputs(self):
+        d = tempfile.mkdtemp()
+        src, out, prev = f"{d}/shaky.mp4", f"{d}/stabilized.mp4", f"{d}/preview.mp4"
+        subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "testsrc=size=400x300:rate=25:duration=2",
+                        "-vf", "crop=320:240:40+30*sin(n/2):30+20*cos(n/3)", "-pix_fmt", "yuv420p", src],
+                       check=True, capture_output=True)
+        handler.stabilize_deshake(src, out, prev, deadline=time.monotonic() + 120)
+        self.assertTrue(os.path.exists(out))
+        self.assertTrue(os.path.exists(prev))
+
 
 if __name__ == "__main__":
     unittest.main()

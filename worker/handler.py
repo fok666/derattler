@@ -267,6 +267,20 @@ def stabilize(src, out, preview, deadline, downscale=False, vidstab=None):
           "-movflags", "+faststart", preview], left())
 
 
+def stabilize_deshake(src, out, preview, deadline, downscale=False, params=None):
+    """Single-pass deshake: src -> H.264 `out`; plus a 15 s original|stabilized `preview`. Gives up at `deadline`."""
+    left = lambda: max(1.0, deadline - time.monotonic())
+    flt = build_deshake_filter(params, downscale=downscale)
+    _run("pass 1/2 deshake + encode", [FFMPEG, "-y", "-i", src,
+          "-vf", flt,
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-movflags", "+faststart", out], left())
+    _run("pass 2/2 preview", [FFMPEG, "-y", "-t", "15", "-i", src, "-t", "15", "-i", out,
+          "-filter_complex", "[0:v]scale=-2:480,setsar=1[a];[1:v]scale=-2:480,setsar=1[b];[a][b]hstack",
+          "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
+          "-movflags", "+faststart", preview], left())
+
+
 def probe_duration(src):
     cmd = [FFMPEG, "-i", src]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -284,43 +298,60 @@ def extract_sample(src, dst, start_s, duration_s=5.0):
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
 
 
-def generate_previews(src, workdir, outp, bucket, profiles, downscale=False, deadline=None, s3=None):
+def generate_previews(src, workdir, outp, bucket, profiles, downscale=False, start_s=None, deadline=None, s3=None):
     if deadline is None:
         deadline = time.monotonic() + 3600
     left = lambda: max(1.0, deadline - time.monotonic())
 
     total_dur = probe_duration(src)
-    if total_dur > 5.5:
-        start_s = round(random.uniform(0.0, total_dur - 5.0), 2)
+    max_start = max(0.0, total_dur - 5.0)
+    if start_s is not None and float(start_s) >= 0:
+        actual_start_s = round(min(max(0.0, float(start_s)), max_start), 2)
+    elif total_dur > 5.5:
+        actual_start_s = round(random.uniform(0.0, max_start), 2)
     else:
-        start_s = 0.0
+        actual_start_s = 0.0
 
     orig_sample = os.path.join(workdir, "sample_orig.mp4")
-    extract_sample(src, orig_sample, start_s, 5.0)
+    extract_sample(src, orig_sample, actual_start_s, 5.0)
 
     all_presets = load_presets()
     manifest_profiles = []
 
-    for prof_id in profiles:
-        prof_data = all_presets.get(prof_id)
-        if not prof_data:
-            continue
-        params = prof_data.get("params", prof_data)
-        label = prof_data.get("label", prof_id)
+    for item in profiles:
+        if isinstance(item, dict):
+            prof_id = item.get("id", "custom")
+            engine = item.get("engine", "vidstab")
+            params = item.get("params", {})
+            label = item.get("label", prof_id)
+        else:
+            prof_id = str(item)
+            prof_data = all_presets.get(prof_id)
+            if not prof_data:
+                continue
+            engine = prof_data.get("engine", "vidstab")
+            params = prof_data.get("params", prof_data)
+            label = prof_data.get("label", prof_id)
 
-        trf = os.path.join(workdir, f"sample_{prof_id}.trf")
         out_prof = os.path.join(workdir, f"sample_{prof_id}.mp4")
 
-        det_filter, trf_filter = build_vidstab_filters(trf, params, downscale=downscale)
-        _run(f"preview {prof_id} pass 1 detect", [FFMPEG, "-y", "-i", orig_sample, "-vf", det_filter, "-f", "null", "-"], left())
-        _run(f"preview {prof_id} pass 2 transform", [FFMPEG, "-y", "-i", orig_sample, "-vf", trf_filter,
-              "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-              "-c:a", "aac", "-movflags", "+faststart", out_prof], left())
+        if engine == "deshake":
+            ds_filter = build_deshake_filter(params, downscale=downscale)
+            _run(f"preview {prof_id} deshake", [FFMPEG, "-y", "-i", orig_sample, "-vf", ds_filter,
+                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-movflags", "+faststart", out_prof], left())
+        else:
+            trf = os.path.join(workdir, f"sample_{prof_id}.trf")
+            det_filter, trf_filter = build_vidstab_filters(trf, params, downscale=downscale)
+            _run(f"preview {prof_id} pass 1 detect", [FFMPEG, "-y", "-i", orig_sample, "-vf", det_filter, "-f", "null", "-"], left())
+            _run(f"preview {prof_id} pass 2 transform", [FFMPEG, "-y", "-i", orig_sample, "-vf", trf_filter,
+                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-movflags", "+faststart", out_prof], left())
 
-        manifest_profiles.append({"id": prof_id, "label": label, "params": params})
+        manifest_profiles.append({"id": prof_id, "label": label, "engine": engine, "params": params})
 
     manifest = {
-        "sample_start_s": start_s,
+        "sample_start_s": actual_start_s,
         "sample_duration_s": 5.0,
         "total_duration_s": total_dur,
         "profiles": manifest_profiles
