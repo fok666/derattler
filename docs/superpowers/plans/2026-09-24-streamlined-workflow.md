@@ -36,7 +36,7 @@
 - Consumes: None
 - Produces: `presets.json` and `site/presets.js` with `"engine": "vidstab"` for existing presets and `"fast_deshake"` with `"engine": "deshake"`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Edit `tests/test_presets.py` to assert that all presets have an `"engine"` property (`vidstab` or `deshake`), and that `fast_deshake` exists with valid parameters.
 ```python
@@ -50,12 +50,12 @@ Edit `tests/test_presets.py` to assert that all presets have an `"engine"` prope
             self.assertIn(p["engine"], ("vidstab", "deshake"))
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `PYTHONPATH=. python3 tests/test_presets.py`
 Expected: FAIL with `AssertionError: 'fast_deshake' not found in ...` or `KeyError: 'engine'`
 
-- [ ] **Step 3: Update `presets.json` and `site/presets.js`**
+- [x] **Step 3: Update `presets.json` and `site/presets.js`**
 
 Add `"engine": "vidstab"` to all existing presets, and add `fast_deshake`:
 ```json
@@ -75,12 +75,12 @@ Add `"engine": "vidstab"` to all existing presets, and add `fast_deshake`:
   }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `PYTHONPATH=. python3 tests/test_presets.py`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add presets.json site/presets.js tests/test_presets.py
@@ -103,7 +103,7 @@ git commit -m "feat(presets): add engine field to all presets and add fast_desha
   - `web/handler.py`: `validate_profile(raw)` supporting `vidstab` and `deshake`
   - `worker/handler.py`: `build_deshake_filter(params=None, downscale=False)`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `web/test_web.py`:
 ```python
@@ -136,12 +136,12 @@ In `worker/test_worker.py`:
         self.assertEqual(f_ds, "deshake=rx=64:ry=64:edge=mirror:blocksize=32:contrast=125:search=0,scale=-2:1080")
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 web/test_web.py` and `python3 worker/test_worker.py`
 Expected: FAIL (`AttributeError: module 'handler' has no attribute 'validate_profile'` / `build_deshake_filter`)
 
-- [ ] **Step 3: Implement `validate_profile` and `build_deshake_filter`**
+- [x] **Step 3: Implement `validate_profile` and `build_deshake_filter`**
 
 In `web/handler.py`:
 Define `DEFAULT_DESHAKE` and implement `validate_profile(raw)` handling both `"vidstab"` (delegating to `validate_vidstab`) and `"deshake"` (validating `rx`, `ry`, `edge`, `blocksize`, `contrast`, `search`). Also handle fallback where raw is just parameters.
@@ -149,12 +149,12 @@ Define `DEFAULT_DESHAKE` and implement `validate_profile(raw)` handling both `"v
 In `worker/handler.py`:
 Define `DEFAULT_DESHAKE` and implement `build_deshake_filter(params=None, downscale=False)`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 web/test_web.py` and `python3 worker/test_worker.py`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/handler.py web/test_web.py worker/handler.py worker/test_worker.py
@@ -177,7 +177,7 @@ git commit -m "feat(engine): add deshake filter builder and dual-engine profile 
   - `generate_previews(src, workdir, outp, bucket, profiles, downscale=False, start_s=None, deadline=None, s3=None)`
   - `stabilize_deshake(src, out, preview, deadline, downscale=False, params=None)`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `worker/test_worker.py`:
 Add test for `generate_previews` with explicit start time and mixed engines (`vidstab` + `deshake`):
@@ -189,12 +189,12 @@ Add test for `generate_previews` with explicit start time and mixed engines (`vi
 ```
 Add test for `stabilize_deshake` verifying single pass stabilization + 15s preview.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `python3 worker/test_worker.py`
 Expected: FAIL
 
-- [ ] **Step 3: Implement preview slicing with explicit `sample_start_s` and dual-engine full stabilization**
+- [x] **Step 3: Implement preview slicing with explicit `sample_start_s` and dual-engine full stabilization**
 
 In `worker/handler.py`:
 1. Update `generate_previews`:
@@ -215,12 +215,12 @@ Update `process_job`:
 - For `mode == "preview"`: read `sample-start` metadata and `in/{job_id}/profiles.json` if available.
 - For `mode == "full"`: check `meta.get("engine")`. If `"deshake"`, call `handler.stabilize_deshake()`, else `handler.stabilize()`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 worker/test_worker.py` and `python3 worker/test_sqs_worker.py`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add worker/handler.py worker/sqs_worker.py worker/test_worker.py worker/test_sqs_worker.py
@@ -243,7 +243,7 @@ git commit -m "feat(worker): implement explicit preview start time slicing and d
   - `DELETE /videos/{id}`: delete from `raw/`
   - `POST /jobs`: copy from `raw/` to `in/` with preview/full options and profile definitions
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `web/test_web.py`:
 ```python
@@ -263,12 +263,12 @@ In `web/test_web.py`:
         ...
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `python3 web/test_web.py`
 Expected: FAIL with 404 for `/videos`
 
-- [ ] **Step 3: Implement `/videos` routes and update `/jobs` handling**
+- [x] **Step 3: Implement `/videos` routes and update `/jobs` handling**
 
 In `web/handler.py`:
 1. Implement `create_staged_video(filename, duration, width, height)` returning presigned POST for `raw/{id}/{name}`.
@@ -279,12 +279,12 @@ In `web/handler.py`:
 6. For full jobs: set `x-amz-meta-engine` and `x-amz-meta-params`.
 7. Register `/videos` in `handler(event, context)`.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `python3 web/test_web.py`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/handler.py web/test_web.py
@@ -302,7 +302,7 @@ git commit -m "feat(api): add staged video upload endpoints and decouple job exe
 - Consumes: AWS S3 lifecycle
 - Produces: 7-day expiration for `raw/` prefix
 
-- [ ] **Step 1: Update lifecycle rule in `infra/main.tf`**
+- [x] **Step 1: Update lifecycle rule in `infra/main.tf`**
 
 Update `toset(["in/", "out/"])` to `toset(["in/", "out/", "raw/"])` so uploaded raw videos expire in 7 days like all job artifacts:
 ```hcl
@@ -321,12 +321,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "b" {
 }
 ```
 
-- [ ] **Step 2: Validate Terraform syntax**
+- [x] **Step 2: Validate Terraform syntax**
 
 Run: `cd infra && terraform validate`
 Expected: Success
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add infra/main.tf
@@ -348,14 +348,14 @@ git commit -m "infra: add raw/ prefix to S3 lifecycle 7-day expiration"
   - Start-time selector ("Current Player Time" vs "Random 5s")
   - Profile selection checkboxes for preview generation
 
-- [ ] **Step 1: Add staged video upload logic in `site/index.html`**
+- [x] **Step 1: Add staged video upload logic in `site/index.html`**
 
 Update upload handler:
 - User selects video $\rightarrow$ calls `POST /videos` with metadata.
 - Posts form data to S3 `raw/` with progress bar.
 - On upload completion, refreshes staged video list.
 
-- [ ] **Step 2: Add Staged Video Card with HTML5 player and scrubber**
+- [x] **Step 2: Add Staged Video Card with HTML5 player and scrubber**
 
 In `site/index.html`:
 - Render each staged video in a card with an embedded `<video controls src="${presigned_url}">`.
@@ -367,11 +367,11 @@ In `site/index.html`:
   - Button `[ 🚀 Generate Previews ]`: calls `POST /jobs` with `source_video_id`, `sample_start_s`, and profile list.
   - Button `[ Delete Video ]`: calls `DELETE /videos/{id}`.
 
-- [ ] **Step 3: Verify in browser / syntax check**
+- [x] **Step 3: Verify in browser / syntax check**
 
 Verify scripts and HTML structure load without errors.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add site/index.html
@@ -394,13 +394,13 @@ git commit -m "feat(ui): add staged video upload card, video scrubber, and previ
   - "Download Profiles" (.json export)
   - "Upload Profiles" (.json file import)
 
-- [ ] **Step 1: Add dual-engine controls to Advanced Settings in `site/index.html`**
+- [x] **Step 1: Add dual-engine controls to Advanced Settings in `site/index.html`**
 
 - Add tab/toggle: `Engine: [ Vidstab (2-Pass) ] [ Deshake (1-Pass) ]`.
 - Show vidstab parameter fieldsets when `vidstab` is active.
 - Show deshake fieldsets (`rx`, `ry`, `edge`, `blocksize`, `contrast`, `search`) when `deshake` is active.
 
-- [ ] **Step 2: Implement Profile Management functions**
+- [x] **Step 2: Implement Profile Management functions**
 
 - `loadCustomProfiles()`: reads from `localStorage`.
 - `saveCustomProfile(name, engine, params)`: writes to `localStorage` and adds option to UI checklists.
@@ -408,13 +408,13 @@ git commit -m "feat(ui): add staged video upload card, video scrubber, and previ
 - `importProfiles(file)`: parses JSON file, validates schema with `validate_profile`, merges into `localStorage`, and updates UI.
 - `deleteCustomProfile(id)`: deletes from `localStorage`.
 
-- [ ] **Step 3: Update Preview Matrix actions**
+- [x] **Step 3: Update Preview Matrix actions**
 
 - Ensure Preview grid displays engine badge (`vidstab` vs `deshake`) on each preview tile.
 - "Full Pass" button launches full stabilization using that tile's exact engine and parameters.
 - "Customize" button switches to that engine, loads the parameters into the fine-tuning sliders, and opens the details pane.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add site/index.html
@@ -433,7 +433,7 @@ git commit -m "feat(ui): add dual-engine custom profile manager with JSON export
 - Consumes: All modules
 - Produces: Passing test suites, clean build packages
 
-- [ ] **Step 1: Run all unit tests**
+- [x] **Step 1: Run all unit tests**
 
 Run:
 ```bash
@@ -444,11 +444,11 @@ PYTHONPATH=. python3 tests/test_presets.py
 ```
 Expected: All tests PASS with zero errors.
 
-- [ ] **Step 2: Validate local build artifacts**
+- [x] **Step 2: Validate local build artifacts**
 
 Run: `make build` (or verify zip packaging includes `presets.json` and updated handlers).
 
-- [ ] **Step 3: Commit any final test adjustments**
+- [x] **Step 3: Commit any final test adjustments**
 
 ```bash
 git commit -am "test: verify complete dual-engine staged preview pipeline"
