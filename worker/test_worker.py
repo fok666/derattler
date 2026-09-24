@@ -61,6 +61,16 @@ class VidstabFilterTest(unittest.TestCase):
         self.assertIn(":tripod=1:", trf)
 
 
+class DeshakeFilterTest(unittest.TestCase):
+    def test_build_deshake_filter(self):
+        from handler import build_deshake_filter, DEFAULT_DESHAKE
+        f = build_deshake_filter(DEFAULT_DESHAKE, downscale=False)
+        self.assertEqual(f, "deshake=rx=64:ry=64:edge=mirror:blocksize=32:contrast=125:search=0")
+
+        f_ds = build_deshake_filter({"rx": 32, "ry": 16, "edge": "clamp", "blocksize": 16, "contrast": 50, "search": 1}, downscale=True)
+        self.assertEqual(f_ds, "deshake=rx=32:ry=16:edge=clamp:blocksize=16:contrast=50:search=1,scale=-2:1080")
+
+
 import unittest.mock
 
 

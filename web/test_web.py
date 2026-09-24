@@ -98,6 +98,35 @@ class VidstabValidationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             handler.validate_vidstab("not a dict")
 
+
+class DualEngineValidationTest(unittest.TestCase):
+    def test_validate_profile_vidstab(self):
+        p = {"engine": "vidstab", "label": "My Vidstab", "params": {"shakiness": 5, "smoothing": 20}}
+        res = handler.validate_profile(p)
+        self.assertEqual(res["engine"], "vidstab")
+        self.assertEqual(res["params"]["shakiness"], 5)
+        self.assertEqual(res["params"]["smoothing"], 20)
+
+    def test_validate_profile_deshake(self):
+        valid = {
+            "id": "test_ds",
+            "engine": "deshake",
+            "label": "My Deshake",
+            "params": {"rx": 32, "ry": 32, "edge": "clamp", "blocksize": 16, "contrast": 100, "search": 1}
+        }
+        res = handler.validate_profile(valid)
+        self.assertEqual(res["engine"], "deshake")
+        self.assertEqual(res["params"]["rx"], 32)
+        self.assertEqual(res["params"]["edge"], "clamp")
+
+    def test_validate_profile_deshake_invalid(self):
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "deshake", "params": {"rx": 999}})  # rx max 64
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "deshake", "params": {"edge": "invalid_edge"}})
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "unknown_engine", "params": {}})
+
     def test_create_job_includes_vidstab_metadata(self):
         job = handler.create_job("test.mp4", "lambda", vidstab={"shakiness": 5})
         self.assertIn("x-amz-meta-vidstab", job["fields"])

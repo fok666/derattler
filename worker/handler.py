@@ -73,6 +73,32 @@ def build_vidstab_filters(trf, params=None, downscale=False):
     return det, trf_filter
 
 
+DEFAULT_DESHAKE = {
+    "rx": 64,
+    "ry": 64,
+    "edge": "mirror",
+    "blocksize": 32,
+    "contrast": 125,
+    "search": 0,
+}
+
+
+def build_deshake_filter(params=None, downscale=False):
+    p = dict(DEFAULT_DESHAKE)
+    if params:
+        p.update(params)
+    parts = [
+        f"rx={p['rx']}",
+        f"ry={p['ry']}",
+        f"edge={p['edge']}",
+        f"blocksize={p['blocksize']}",
+        f"contrast={p['contrast']}",
+        f"search={p['search']}",
+    ]
+    scale = ",scale=-2:1080" if downscale else ""
+    return f"deshake={':'.join(parts)}{scale}"
+
+
 def _log(msg):
     print(f"[{time.strftime('%H:%M:%SZ', time.gmtime())}] derattler: {msg}", flush=True)
 

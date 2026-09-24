@@ -262,6 +262,63 @@ def validate_vidstab(raw):
     return res
 
 
+DEFAULT_DESHAKE = {
+    "rx": 64,
+    "ry": 64,
+    "edge": "mirror",
+    "blocksize": 32,
+    "contrast": 125,
+    "search": 0,
+}
+
+
+def validate_deshake(raw):
+    if raw is None:
+        return dict(DEFAULT_DESHAKE)
+    if not isinstance(raw, dict):
+        raise ValueError("deshake parameters must be an object")
+
+    res = dict(DEFAULT_DESHAKE)
+    for k, v in raw.items():
+        if k not in DEFAULT_DESHAKE:
+            raise ValueError(f"unknown deshake parameter: {k}")
+        res[k] = v
+
+    if not isinstance(res["rx"], int) or isinstance(res["rx"], bool) or not (1 <= res["rx"] <= 64):
+        raise ValueError("rx must be an integer between 1 and 64")
+    if not isinstance(res["ry"], int) or isinstance(res["ry"], bool) or not (1 <= res["ry"] <= 64):
+        raise ValueError("ry must be an integer between 1 and 64")
+    if res["edge"] not in ("mirror", "blank", "original", "clamp"):
+        raise ValueError("edge must be 'mirror', 'blank', 'original', or 'clamp'")
+    if res["blocksize"] not in (4, 8, 16, 32, 64):
+        raise ValueError("blocksize must be 4, 8, 16, 32, or 64")
+    if not isinstance(res["contrast"], int) or isinstance(res["contrast"], bool) or not (1 <= res["contrast"] <= 255):
+        raise ValueError("contrast must be an integer between 1 and 255")
+    if res["search"] not in (0, 1):
+        raise ValueError("search must be 0 (exhaustive) or 1 (16x16)")
+
+    return res
+
+
+def validate_profile(prof):
+    if not isinstance(prof, dict):
+        raise ValueError("profile must be an object")
+    engine = prof.get("engine", "vidstab")
+    if engine not in ("vidstab", "deshake"):
+        raise ValueError(f"unknown engine: {engine}")
+
+    raw_params = prof.get("params", {})
+    if engine == "vidstab":
+        validated_params = validate_vidstab(raw_params)
+    elif engine == "deshake":
+        validated_params = validate_deshake(raw_params)
+
+    res = dict(prof)
+    res["engine"] = engine
+    res["params"] = validated_params
+    return res
+
+
 def validate_profiles(profiles):
     if not profiles:
         return ["handheld", "mild", "action"]
