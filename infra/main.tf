@@ -366,6 +366,53 @@ resource "aws_lambda_permission" "s3" {
   source_arn    = aws_s3_bucket.b.arn
 }
 
+# ---------- spot recovery & queue sweeper ----------
+resource "aws_cloudwatch_event_rule" "worker_recovery" {
+  name        = "${local.name}-worker-recovery"
+  description = "Trigger worker Lambda on EC2 Spot interruption or termination"
+  event_pattern = jsonencode({
+    source = ["aws.ec2"]
+    detail-type = [
+      "EC2 Spot Instance Interruption Warning",
+      "EC2 Instance State-change Notification"
+    ]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "worker_recovery" {
+  rule      = aws_cloudwatch_event_rule.worker_recovery.name
+  target_id = "TriggerWorkerLambda"
+  arn       = aws_lambda_function.worker.arn
+}
+
+resource "aws_lambda_permission" "worker_recovery" {
+  statement_id  = "eventbridge-worker-recovery"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.worker.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.worker_recovery.arn
+}
+
+resource "aws_cloudwatch_event_rule" "queue_sweeper" {
+  name                = "${local.name}-queue-sweeper"
+  description         = "Periodic queue check to ensure orphaned jobs scale out workers"
+  schedule_expression = "rate(5 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "queue_sweeper" {
+  rule      = aws_cloudwatch_event_rule.queue_sweeper.name
+  target_id = "TriggerWorkerLambda"
+  arn       = aws_lambda_function.worker.arn
+}
+
+resource "aws_lambda_permission" "queue_sweeper" {
+  statement_id  = "eventbridge-queue-sweeper"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.worker.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.queue_sweeper.arn
+}
+
 # ---------- cost guard ----------
 resource "aws_budgets_budget" "b" {
   count        = var.budget_email == "" ? 0 : 1

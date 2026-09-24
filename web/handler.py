@@ -14,8 +14,7 @@ REGION = os.environ.get("AWS_REGION", "eu-west-1")
 s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com", config=Config(signature_version="s3v4"))
 
 
-LAMBDA_RATE_PER_SEC = (10240 / 1024) * 0.0000166667  # 10 GB x86_64 Lambda
-EC2_SPOT_RATE_PER_SEC = 0.047 / 3600  # c7a.large spot rate
+EC2_SPOT_RATE_PER_SEC = 0.047 / 3600  # c7a.large / r8a.large spot rate
 EC2_BOOT_TIME_S = 50
 
 
@@ -33,7 +32,7 @@ def parse_created_at(job_id):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
 
 
-def estimate_job(backend, duration_s=None, width=None, height=None, downscale=False, file_size=None):
+def estimate_job(backend="ec2", duration_s=None, width=None, height=None, downscale=False, file_size=None):
     if duration_s is not None and width is not None and height is not None:
         if downscale and (width >= 3840 or height >= 2160):
             effective_mps = (duration_s * (width * height + 1920 * 1080) / 2) / 1e6
@@ -45,13 +44,8 @@ def estimate_job(backend, duration_s=None, width=None, height=None, downscale=Fa
     else:
         effective_mps = (30 * 1920 * 1080) / 1e6
 
-    if backend == "ec2":
-        est_duration_s = max(60, round(EC2_BOOT_TIME_S + effective_mps * 1.53))
-        est_cost_usd = round(est_duration_s * EC2_SPOT_RATE_PER_SEC, 4)
-    else:
-        est_duration_s = max(5, round(effective_mps * 4.16))
-        est_cost_usd = round(est_duration_s * LAMBDA_RATE_PER_SEC, 4)
-
+    est_duration_s = max(60, round(EC2_BOOT_TIME_S + effective_mps * 1.53))
+    est_cost_usd = round(est_duration_s * EC2_SPOT_RATE_PER_SEC, 4)
     return est_duration_s, est_cost_usd
 
 
@@ -77,10 +71,7 @@ def calculate_actual(backend, out, now, job_id=None):
     else:
         dur = max(0, int((now - t_start).total_seconds()))
 
-    if backend == "ec2":
-        cost = round((dur + EC2_BOOT_TIME_S) * EC2_SPOT_RATE_PER_SEC, 4)
-    else:
-        cost = round(dur * LAMBDA_RATE_PER_SEC, 4)
+    cost = round((dur + EC2_BOOT_TIME_S) * EC2_SPOT_RATE_PER_SEC, 4)
     return dur, cost
 
 
@@ -95,7 +86,7 @@ def derive(out, now):
     last_ping = out.get("heartbeat") or out.get("started")
     if last_ping:
         if (now - last_ping).total_seconds() > STALE_S:
-            return "failed", "worker stopped reporting (Lambda 15-minute limit hit, or the spot instance was reclaimed)"
+            return "failed", "worker stopped reporting (spot instance was reclaimed or interrupted)"
         return "processing", None
     return "queued", None
 

@@ -78,6 +78,7 @@ class UserDataTest(unittest.TestCase):
             "https://sqs.eu-west-1.amazonaws.com/123/derattler-jobs",
             "shutdown -h now",
             "ssm:/derattler/cwagent-config",
+            "ffmpeg.log",
         ):
             self.assertIn(needle, ud)
         for line in ud.splitlines():
@@ -109,7 +110,7 @@ class EnqueueTest(unittest.TestCase):
         body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
         self.assertEqual(body["job_id"], "job1")
         self.assertEqual(body["bucket"], "mybucket")
-        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])
         self.assertIn("B=mybucket", mock_ec2.run_instances.call_args[1]["UserData"])
 
     @unittest.mock.patch.dict(os.environ, {
@@ -192,7 +193,30 @@ class EnqueueTest(unittest.TestCase):
 
         handler.ensure_workers("https://sqs/q")
         mock_ec2.run_instances.assert_called_once()
-        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_ensure_workers_launches_for_orphaned_in_flight_messages_when_zero_workers(self, mock_boto3):
+        import handler
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": []}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {
+            "ApproximateNumberOfMessages": "0",
+            "ApproximateNumberOfMessagesNotVisible": "1"
+        }}
+        mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-recovered"}]}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        handler.ensure_workers("https://sqs/q")
+        mock_ec2.run_instances.assert_called_once()
 
     @unittest.mock.patch.dict(os.environ, {
         "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
@@ -222,7 +246,33 @@ class EnqueueTest(unittest.TestCase):
         body = json.loads(mock_sqs.send_message.call_args[1]["MessageBody"])
         self.assertEqual(body["job_id"], "20260922-120000-abcd")
         self.assertEqual(body["key"], "in/20260922-120000-abcd/video.mp4")
-        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages"])
+        mock_sqs.get_queue_attributes.assert_called_with(QueueUrl="https://sqs/q", AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])
+        self.assertIn("B=test-b", mock_ec2.run_instances.call_args[1]["UserData"])
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3", "BUCKET": "test-b",
+    })
+    @unittest.mock.patch("handler.boto3")
+    def test_handler_handles_system_event_and_calls_ensure_workers(self, mock_boto3):
+        import handler
+        mock_sqs = unittest.mock.MagicMock()
+        mock_ec2 = unittest.mock.MagicMock()
+        mock_ec2.describe_instances.return_value = {"Reservations": []}
+        mock_sqs.get_queue_attributes.return_value = {"Attributes": {"ApproximateNumberOfMessages": "1"}}
+        mock_ec2.run_instances.return_value = {"Instances": [{"InstanceId": "i-test"}]}
+        mock_boto3.client.side_effect = lambda svc: {"sqs": mock_sqs, "ec2": mock_ec2}[svc]
+
+        event = {
+            "source": "aws.ec2",
+            "detail-type": "EC2 Spot Instance Interruption Warning",
+            "detail": {"instance-id": "i-old"}
+        }
+        handler.handler(event, None)
+        mock_ec2.run_instances.assert_called_once()
         self.assertIn("B=test-b", mock_ec2.run_instances.call_args[1]["UserData"])
 
 

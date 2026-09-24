@@ -123,7 +123,7 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual(handler.derive({"started": ago(3), "previews_done": ago(0), "error.txt": ago(0)}, NOW), ("preview_ready", None))
         status, err = handler.derive({"started": ago(20)}, NOW)
         self.assertEqual(status, "failed")
-        self.assertIn("stopped reporting", err)
+        self.assertIn("spot instance was reclaimed or interrupted", err)
 
 
 class TimestampAndCostEstimationTest(unittest.TestCase):
@@ -131,11 +131,6 @@ class TimestampAndCostEstimationTest(unittest.TestCase):
         self.assertEqual(handler.parse_created_at("20260908-111049-acda"), "2026-09-08T11:10:49Z")
         self.assertIsNone(handler.parse_created_at("invalid-id"))
         self.assertIsNone(handler.parse_created_at(None))
-
-    def test_estimate_job_lambda(self):
-        dur, cost = handler.estimate_job("lambda", duration_s=22, width=1080, height=1920)
-        self.assertEqual(dur, 190)
-        self.assertAlmostEqual(cost, 0.0317, places=4)
 
     def test_estimate_job_ec2(self):
         dur, cost = handler.estimate_job("ec2", duration_s=22, width=1080, height=1920)
@@ -147,28 +142,24 @@ class TimestampAndCostEstimationTest(unittest.TestCase):
         self.assertAlmostEqual(cost_long, 0.0255, places=4)
 
     def test_estimate_job_downscale_4k(self):
-        dur_raw, _ = handler.estimate_job("lambda", duration_s=20, width=3840, height=2160, downscale=False)
-        dur_ds, _ = handler.estimate_job("lambda", duration_s=20, width=3840, height=2160, downscale=True)
+        dur_raw, _ = handler.estimate_job("ec2", duration_s=20, width=3840, height=2160, downscale=False)
+        dur_ds, _ = handler.estimate_job("ec2", duration_s=20, width=3840, height=2160, downscale=True)
         self.assertLess(dur_ds, dur_raw)
 
     def test_calculate_actual_done(self):
         out = {"started": ago(3), "stabilized.mp4": ago(0)}
-        dur_l, cost_l = handler.calculate_actual("lambda", out, NOW)
-        self.assertEqual(dur_l, 180)
-        self.assertAlmostEqual(cost_l, 180 * 0.000166667, places=4)
-
         dur_e, cost_e = handler.calculate_actual("ec2", out, NOW)
         self.assertEqual(dur_e, 180)
         self.assertAlmostEqual(cost_e, (180 + 50) * (0.047 / 3600), places=4)
 
     def test_calculate_actual_processing_and_queued(self):
         out_proc = {"started": ago(1)}
-        dur, cost = handler.calculate_actual("lambda", out_proc, NOW)
+        dur, cost = handler.calculate_actual("ec2", out_proc, NOW)
         self.assertEqual(dur, 60)
-        self.assertAlmostEqual(cost, 60 * 0.000166667, places=4)
+        self.assertAlmostEqual(cost, (60 + 50) * (0.047 / 3600), places=4)
 
         out_queued = {}
-        dur_q, cost_q = handler.calculate_actual("lambda", out_queued, NOW)
+        dur_q, cost_q = handler.calculate_actual("ec2", out_queued, NOW)
         self.assertIsNone(dur_q)
         self.assertIsNone(cost_q)
 

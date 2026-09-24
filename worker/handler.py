@@ -1,4 +1,4 @@
-"""S3 ObjectCreated(in/{id}/{name}) -> ffmpeg vidstab two-pass -> out/{id}/{stabilized,preview}.mp4 | error.txt"""
+"""S3 ObjectCreated(in/{id}/{name}) / EventBridge -> SQS queue -> EC2 spot worker -> out/{id}/..."""
 import datetime as dt, json, os, random, re, shutil, subprocess, tempfile, time, urllib.parse
 try:
     import boto3
@@ -6,7 +6,7 @@ except ImportError:
     boto3 = None
 
 FFMPEG = os.environ.get("FFMPEG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg") if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ffmpeg")) else (shutil.which("ffmpeg") or "ffmpeg"))
-MARGIN_S = 60  # keep this much of the Lambda budget for uploading results
+MARGIN_S = 60  # keep margin for uploading results
 FF_LOG = os.environ.get("FF_LOG", os.path.join(tempfile.gettempdir(), "ffmpeg.log"))  # EC2 tails this into the instance log
 
 DEFAULT_VIDSTAB = {
@@ -96,6 +96,7 @@ amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c ssm:{cw_param} >/dev/nu
 aws s3 cp --no-progress s3://$B/{code_key} worker.zip && python3 -m zipfile -e worker.zip . && chmod +x ffmpeg
 export FFMPEG=/tmp/ffmpeg
 export FF_LOG=/tmp/ffmpeg.log
+touch /tmp/ffmpeg.log && (stdbuf -oL tail -F -n +1 /tmp/ffmpeg.log 2>/dev/null | stdbuf -oL tr '\r' '\n') &
 log "starting sqs_worker.py"
 python3 sqs_worker.py "{queue_url}" "$B" "{region}"
 log "sqs_worker.py exited"
@@ -167,11 +168,19 @@ def ensure_workers(queue_url, bucket=None):
         if state_name == "pending" or age_s < INITIALIZING_WINDOW_S:
             initializing.append((i.get("InstanceId"), state_name, age_s))
 
-    # Check queue depth
-    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["ApproximateNumberOfMessages"])
-    pending = int(attrs["Attributes"].get("ApproximateNumberOfMessages", "0"))
+    # Check queue depth (visible + orphaned in-flight if no active workers)
+    attrs = sqs.get_queue_attributes(
+        QueueUrl=queue_url,
+        AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"]
+    )
+    visible = int(attrs["Attributes"].get("ApproximateNumberOfMessages", "0"))
+    not_visible = int(attrs["Attributes"].get("ApproximateNumberOfMessagesNotVisible", "0"))
+    # If workers are already active, in-flight messages are being worked on; only visible messages need new workers.
+    # If 0 active vCPUs, any in-flight message is orphaned from a terminated worker, so count it as pending.
+    pending = visible if active_vcpus > 0 else (visible + not_visible)
 
-    _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs, {len(initializing)} initializing), {pending} pending jobs, max {max_instances}")
+    _log(f"ensure_workers: {instance_count} instances ({active_vcpus} vCPUs, {len(initializing)} initializing), "
+         f"{pending} pending jobs ({visible} visible, {not_visible} in-flight), max {max_instances}")
 
     if initializing:
         _log(f"waiting for initializing worker(s) {initializing} before launching extra instances")
@@ -305,21 +314,37 @@ def generate_previews(src, workdir, outp, bucket, profiles, downscale=False, dea
 
 
 def handler(event, context):
-    s3 = boto3.client("s3")
-    rec = event["Records"][0]["s3"]
-    bucket, key = rec["bucket"]["name"], urllib.parse.unquote_plus(rec["object"]["key"])
-    if not os.environ.get("BUCKET"):
-        os.environ["BUCKET"] = bucket
-    parts = key.split("/")
-    job = parts[1] if len(parts) > 1 else key
-    outp = f"out/{job}/"
-    _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> enqueuing to SQS for spot instance")
-    s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")
-    try:
-        enqueue_and_ensure(bucket, key, job)
-    except Exception as e:
-        _log(f"job {job}: enqueue failed: {e}")
-        s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not enqueue the job: {e}".encode()[:4000])
+    records = event.get("Records") if isinstance(event, dict) else None
+    if records and isinstance(records, list) and len(records) > 0 and "s3" in records[0]:
+        s3 = boto3.client("s3")
+        rec = records[0]["s3"]
+        bucket, key = rec["bucket"]["name"], urllib.parse.unquote_plus(rec["object"]["key"])
+        if not os.environ.get("BUCKET"):
+            os.environ["BUCKET"] = bucket
+        parts = key.split("/")
+        job = parts[1] if len(parts) > 1 else key
+        outp = f"out/{job}/"
+        _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> enqueuing to SQS for spot instance")
+        s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")
+        try:
+            enqueue_and_ensure(bucket, key, job)
+        except Exception as e:
+            _log(f"job {job}: enqueue failed: {e}")
+            s3.put_object(Bucket=bucket, Key=outp + "error.txt", Body=f"could not enqueue the job: {e}".encode()[:4000])
+        return
+
+    # Non-S3 trigger (EventBridge Spot eviction, EC2 termination, scheduled sweeper, or direct recovery)
+    detail_type = event.get("detail-type") if isinstance(event, dict) else type(event).__name__
+    _log(f"triggered by system event ({detail_type or 'direct'}), checking queue depth...")
+    queue_url = os.environ.get("QUEUE_URL")
+    bucket = os.environ.get("BUCKET")
+    if queue_url:
+        try:
+            ensure_workers(queue_url, bucket=bucket)
+        except Exception as e:
+            _log(f"ensure_workers failed: {e}")
+    else:
+        _log("warning: QUEUE_URL not set in environment")
 
 
 if __name__ == "__main__":  # EC2 path: python3 handler.py IN OUT PREVIEW SECONDS [DOWNSCALE] [VIDSTAB_JSON] -> only the failure reason on stderr
