@@ -83,6 +83,12 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
     s3 = boto3.client("s3", region_name=region)
     sqs = boto3.client("sqs", region_name=region)
 
+    filename = os.path.basename(key)
+    if filename.startswith("meta_") or filename == "profiles.json" or filename.endswith(".json"):
+        handler._log(f"job {job_id}: skipping non-video key {key}")
+        sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=receipt_handle)
+        return
+
     stop = threading.Event()
     vis_thread = threading.Thread(target=_extend_visibility, args=(sqs, queue_url, receipt_handle, stop), daemon=True)
     hb_thread = threading.Thread(target=_heartbeat, args=(s3, bucket, job_id, stop), daemon=True)
@@ -122,14 +128,16 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
             else:
                 start_s = None
 
-            # Check if custom profiles manifest exists under in/{job_id}/profiles.json
-            job_profiles_key = f"in/{job_id}/profiles.json"
+            # Check if custom profiles manifest exists under out/{job_id}/profiles.json (or in/{job_id}/profiles.json)
             profiles = None
-            try:
-                prof_obj = s3.get_object(Bucket=bucket, Key=job_profiles_key)
-                profiles = json.loads(prof_obj["Body"].read().decode())
-            except Exception:
-                profiles = None
+            for job_profiles_key in (f"out/{job_id}/profiles.json", f"in/{job_id}/profiles.json"):
+                try:
+                    prof_obj = s3.get_object(Bucket=bucket, Key=job_profiles_key)
+                    profiles = json.loads(prof_obj["Body"].read().decode())
+                    if profiles:
+                        break
+                except Exception:
+                    profiles = None
 
             if not profiles:
                 profiles_raw = meta.get("profiles", "handheld,mild,action")

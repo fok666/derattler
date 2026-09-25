@@ -267,6 +267,29 @@ class EnqueueTest(unittest.TestCase):
         "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3", "BUCKET": "test-b",
     })
     @unittest.mock.patch("handler.boto3")
+    def test_handler_ignores_non_video_objects(self, mock_boto3):
+        import handler
+        mock_s3 = unittest.mock.MagicMock()
+        mock_sqs = unittest.mock.MagicMock()
+        mock_boto3.client.side_effect = lambda svc: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+
+        for key in ("in/20260922-120000-abcd/profiles.json", "in/20260922-120000-abcd/meta_10s_1920x1080"):
+            event = {"Records": [{"s3": {
+                "bucket": {"name": "test-b"},
+                "object": {"key": key, "size": 100}
+            }}]}
+            handler.handler(event, None)
+            mock_s3.put_object.assert_not_called()
+            mock_sqs.send_message.assert_not_called()
+
+    @unittest.mock.patch.dict(os.environ, {
+        "QUEUE_URL": "https://sqs/q", "INSTANCE_TYPE": "r8a.large",
+        "INSTANCE_PROFILE_ARN": "arn:aws:iam::123:instance-profile/derattler-instance",
+        "SECURITY_GROUP_ID": "sg-abc", "CODE_KEY": "code/worker.zip",
+        "AWS_REGION": "eu-west-1", "CW_CONFIG_PARAM": "/derattler/cwagent-config",
+        "LOG_GROUP": "/derattler/instance", "MAX_INSTANCES": "3", "BUCKET": "test-b",
+    })
+    @unittest.mock.patch("handler.boto3")
     def test_handler_handles_system_event_and_calls_ensure_workers(self, mock_boto3):
         import handler
         mock_sqs = unittest.mock.MagicMock()

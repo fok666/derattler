@@ -380,6 +380,10 @@ def handler(event, context):
             os.environ["BUCKET"] = bucket
         parts = key.split("/")
         job = parts[1] if len(parts) > 1 else key
+        filename = parts[2] if len(parts) > 2 else os.path.basename(key)
+        if filename.startswith("meta_") or filename == "profiles.json" or filename.endswith(".json"):
+            _log(f"ignoring non-video object: {key}")
+            return
         outp = f"out/{job}/"
         _log(f"job {job}: {key} ({rec['object'].get('size', 0) / 1e6:.0f} MB) -> enqueuing to SQS for spot instance")
         s3.put_object(Bucket=bucket, Key=outp + "started", Body=b"")

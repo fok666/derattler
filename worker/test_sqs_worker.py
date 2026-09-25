@@ -88,6 +88,51 @@ class ProcessJobTest(unittest.TestCase):
 
     @patch("sqs_worker.boto3")
     @patch("sqs_worker.handler")
+    def test_process_job_skips_non_video_keys(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+
+        for key in ("in/job1/profiles.json", "in/job1/meta_10s_1920x1080", "in/job1/data.json"):
+            mock_s3.reset_mock()
+            mock_sqs.reset_mock()
+            mock_handler.reset_mock()
+            msg = {
+                "Body": json.dumps({"bucket": "b", "key": key, "job_id": "job1"}),
+                "ReceiptHandle": "rh1",
+            }
+            process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+            mock_s3.download_file.assert_not_called()
+            mock_handler.generate_previews.assert_not_called()
+            mock_handler.stabilize.assert_not_called()
+            mock_handler.stabilize_deshake.assert_not_called()
+            mock_sqs.delete_message.assert_called_once_with(QueueUrl="https://sqs/q", ReceiptHandle="rh1")
+
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
+    def test_preview_mode_loads_profiles_from_out_directory(self, mock_handler, mock_boto3):
+        from sqs_worker import process_job
+        mock_s3 = MagicMock()
+        mock_sqs = MagicMock()
+        mock_boto3.client.side_effect = lambda svc, **kw: {"s3": mock_s3, "sqs": mock_sqs}[svc]
+        mock_s3.head_object.return_value = {"Metadata": {"mode": "preview"}}
+        mock_body = MagicMock()
+        mock_body.read.return_value = json.dumps([{"id": "c1", "engine": "deshake", "params": {}}]).encode()
+        mock_s3.get_object.return_value = {"Body": mock_body}
+
+        msg = {
+            "Body": json.dumps({"bucket": "b", "key": "in/job1/v.mp4", "job_id": "job1"}),
+            "ReceiptHandle": "rh1",
+        }
+        process_job(msg, cpu_id=0, queue_url="https://sqs/q", bucket="b", region="eu-west-1")
+        mock_handler.generate_previews.assert_called_once()
+        # Verify it looked for profiles in out/job1/profiles.json
+        get_calls = [c[1]["Key"] for c in mock_s3.get_object.call_args_list]
+        self.assertIn("out/job1/profiles.json", get_calls)
+
+    @patch("sqs_worker.boto3")
+    @patch("sqs_worker.handler")
     def test_full_mode_with_deshake_engine(self, mock_handler, mock_boto3):
         from sqs_worker import process_job
         mock_s3 = MagicMock()

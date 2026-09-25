@@ -105,8 +105,9 @@ def list_jobs():
                 continue
             j = jobs.setdefault(p[1], {"id": p[1], "name": "?", "backend": "ec2", "out": {}, "meta": None, "size": 0})
             if p[0] in ("in", "long"):
-                j["name"], j["backend"] = p[2], "ec2"
-                j["size"] = o.get("Size", 0)
+                if p[2] != "profiles.json" and not p[2].endswith(".json") and not p[2].startswith("meta_"):
+                    j["name"], j["backend"] = p[2], "ec2"
+                    j["size"] = o.get("Size", 0)
             elif p[0] == "out":
                 j["out"][p[2]] = o["LastModified"]
                 if p[2].startswith("source_"):
@@ -489,7 +490,7 @@ def dispatch_job(source_id, mode="preview", sample_start_s=None, sample_duration
             if any(isinstance(p, dict) for p in profiles):
                 s3.put_object(
                     Bucket=BUCKET,
-                    Key=f"in/{new_job_id}/profiles.json",
+                    Key=f"out/{new_job_id}/profiles.json",
                     Body=json.dumps(validated_profiles).encode("utf-8"),
                     ContentType="application/json"
                 )

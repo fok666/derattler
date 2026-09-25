@@ -316,6 +316,23 @@ class ListJobsTest(unittest.TestCase):
         self.assertIsNone(j["actual_duration_s"])
         self.assertIsNone(j["actual_cost_usd"])
 
+    @patch.object(handler.s3, "get_paginator")
+    def test_list_jobs_ignores_profiles_json_under_in(self, mock_paginator):
+        job_id = "20260908-111049-acda"
+        mock_page = {
+            "Contents": [
+                {"Key": f"in/{job_id}/myvideo.mp4", "Size": 20000000, "LastModified": NOW},
+                {"Key": f"in/{job_id}/profiles.json", "Size": 500, "LastModified": NOW},
+            ]
+        }
+        paginator_instance = MagicMock()
+        paginator_instance.paginate.return_value = [mock_page]
+        mock_paginator.return_value = paginator_instance
+
+        jobs = handler.list_jobs()
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["name"], "myvideo.mp4")
+
     def test_post_jobs_with_video_metadata(self):
         body = json.dumps({"filename": "a.mp4", "duration": 22, "width": 1080, "height": 1920})
         with patch.object(handler.s3, "put_object"):
@@ -474,7 +491,7 @@ class StagedVideosAndJobsApiTest(unittest.TestCase):
         meta = mock_copy.call_args[1]["Metadata"]
         self.assertEqual(meta["mode"], "preview")
         self.assertEqual(meta["sample-start"], "8.5")
-        mock_put.assert_any_call(Bucket=handler.BUCKET, Key=f"in/{res['id']}/profiles.json",
+        mock_put.assert_any_call(Bucket=handler.BUCKET, Key=f"out/{res['id']}/profiles.json",
                                  Body=unittest.mock.ANY, ContentType="application/json")
 
     @patch.object(handler.s3, "list_objects_v2")
