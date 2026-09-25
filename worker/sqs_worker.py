@@ -113,20 +113,55 @@ def process_job(msg, cpu_id, queue_url, bucket, region):
         deadline = time.monotonic() + JOB_DEADLINE_S
 
         if mode == "preview":
-            profiles_raw = meta.get("profiles", "handheld,mild,action")
-            profiles = [p.strip() for p in profiles_raw.split(",") if p.strip()]
-            handler._log(f"job {job_id}: generating previews for profiles: {profiles}")
-            handler.generate_previews(src, workdir, outp, bucket, profiles, downscale=downscale, deadline=deadline, s3=s3)
+            start_s = meta.get("sample-start")
+            if start_s is not None and start_s != "":
+                try:
+                    start_s = float(start_s)
+                except ValueError:
+                    start_s = None
+            else:
+                start_s = None
+
+            # Check if custom profiles manifest exists under in/{job_id}/profiles.json
+            job_profiles_key = f"in/{job_id}/profiles.json"
+            profiles = None
+            try:
+                prof_obj = s3.get_object(Bucket=bucket, Key=job_profiles_key)
+                profiles = json.loads(prof_obj["Body"].read().decode())
+            except Exception:
+                profiles = None
+
+            if not profiles:
+                profiles_raw = meta.get("profiles", "handheld,mild,action")
+                profiles = [p.strip() for p in profiles_raw.split(",") if p.strip()]
+
+            handler._log(f"job {job_id}: generating previews for profiles (start={start_s})")
+            handler.generate_previews(src, workdir, outp, bucket, profiles, downscale=downscale,
+                                     start_s=start_s, deadline=deadline, s3=s3)
             handler._log(f"job {job_id}: done")
         else:
-            vidstab = None
-            if "vidstab" in meta:
-                try:
-                    vidstab = json.loads(meta["vidstab"])
-                except Exception as e:
-                    handler._log(f"job {job_id}: bad vidstab metadata: {e}")
-
-            handler.stabilize(src, out, preview, deadline, downscale=downscale, vidstab=vidstab)
+            engine = meta.get("engine", "vidstab")
+            if engine == "deshake":
+                deshake_params = None
+                if "params" in meta:
+                    try:
+                        deshake_params = json.loads(meta["params"])
+                    except Exception as e:
+                        handler._log(f"job {job_id}: bad deshake metadata: {e}")
+                handler.stabilize_deshake(src, out, preview, deadline, downscale=downscale, params=deshake_params)
+            else:
+                vidstab = None
+                if "vidstab" in meta:
+                    try:
+                        vidstab = json.loads(meta["vidstab"])
+                    except Exception as e:
+                        handler._log(f"job {job_id}: bad vidstab metadata: {e}")
+                elif "params" in meta:
+                    try:
+                        vidstab = json.loads(meta["params"])
+                    except Exception as e:
+                        pass
+                handler.stabilize(src, out, preview, deadline, downscale=downscale, vidstab=vidstab)
 
             handler._log(f"job {job_id}: uploading results")
             for f in (out, preview):

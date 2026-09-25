@@ -1,6 +1,5 @@
 /**
- * derattler - Vidstab configuration presets and testing variations.
- * Static JS file loaded by index.html to dynamically populate the UI presets list.
+ * derattler - Vidstab & Deshake configuration presets.
  */
 window.PRESETS = {
   "handheld": {
@@ -19,7 +18,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "mild": {
     "label": "Mild Shake",
@@ -37,7 +37,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "action": {
     "label": "Heavy Action",
@@ -55,7 +56,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "tripod": {
     "label": "Virtual Tripod",
@@ -73,7 +75,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 1,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "cinematic": {
     "label": "Cinematic Float",
@@ -91,7 +94,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_subtle_smooth": {
     "label": "[Testing] Subtle Smoothing",
@@ -109,7 +113,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_ultra_smooth": {
     "label": "[Testing] Ultra Smooth Float",
@@ -127,7 +132,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_adaptive_fast": {
     "label": "[Testing] Adaptive Zoom - Fast Recovery",
@@ -138,14 +144,15 @@ window.PRESETS = {
       "accuracy": 10,
       "stepsize": 6,
       "optzoom": 2,
-      "zoomspeed": 0.50,
+      "zoomspeed": 0.5,
       "smoothing": 35,
       "maxshift": -1,
       "maxangle": -1.0,
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_adaptive_gentle": {
     "label": "[Testing] Adaptive Zoom - Gentle Drift",
@@ -163,7 +170,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_high_accuracy": {
     "label": "[Testing] High Accuracy Grid",
@@ -181,7 +189,8 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_tripod_tight": {
     "label": "[Testing] Strict Tripod Lock",
@@ -199,7 +208,8 @@ window.PRESETS = {
       "crop": 1,
       "tripod": 1,
       "interpol": "bicubic"
-    }
+    },
+    "engine": "vidstab"
   },
   "test_no_zoom_wide": {
     "label": "[Testing] Full Frame Wide (No Zoom)",
@@ -217,6 +227,21 @@ window.PRESETS = {
       "crop": 0,
       "tripod": 0,
       "interpol": "bicubic"
+    },
+    "engine": "vidstab"
+  },
+  "fast_deshake": {
+    "label": "Fast Deshake (1-Pass)",
+    "engine": "deshake",
+    "description": "Fast 1-pass stabilization using ffmpeg native deshake filter. Ideal for quick turnaround.",
+    "category": "production",
+    "params": {
+      "rx": 64,
+      "ry": 64,
+      "edge": "mirror",
+      "blocksize": 32,
+      "contrast": 125,
+      "search": 0
     }
   }
 };

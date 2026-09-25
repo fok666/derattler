@@ -6,7 +6,7 @@
 <title>derattler</title>
 <script src="presets.js"></script>
 <style>
-  body{font:15px/1.45 system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#222;background:#f6f6f4}
+  body{font:15px/1.45 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#222;background:#f6f6f4}
   h1{font-weight:600;margin:0 0 1rem}h1 small{color:#888;font-weight:400;font-size:.6em;margin-left:.5rem}
   .card{background:#fff;border:1px solid #e2e2df;border-radius:8px;padding:1rem;margin:1rem 0}
   .row{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}
@@ -20,12 +20,32 @@
   video{width:100%;max-height:360px;background:#000;border-radius:6px;margin-top:.6rem}
   pre{white-space:pre-wrap;color:#a33;font-size:.85em;margin:.5rem 0 0}
   button,a.btn{font:inherit;padding:.35em .9em;border:1px solid #ccc;border-radius:6px;background:#fff;color:#222;text-decoration:none;cursor:pointer}
-  button:hover,a.btn:hover{background:#f0f0f0}#up{background:#222;color:#fff;border-color:#222}
+  button:hover,a.btn:hover{background:#f0f0f0}
+  .btn-primary{background:#222;color:#fff;border-color:#222}
+  .btn-primary:hover{background:#333;color:#fff}
   .right{margin-left:auto}a.muted{color:#999;font-size:.85em}
   small{color:#888}
 
-  .preview-profiles{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;margin-top:.6rem;padding:.5rem .8rem;background:#f0f4f9;border-radius:6px;border:1px solid #d2e3fc}
-  .preview-profiles label{font-size:.85em;cursor:pointer;display:inline-flex;align-items:center;gap:.3rem}
+  .engine-tabs{display:flex;gap:.5rem;margin-bottom:.8rem;border-bottom:1px solid #e8e8e4;padding-bottom:.6rem}
+  .engine-tab{padding:.3em .85em;border-radius:1.5em;border:1px solid #ccc;background:#f8f8f6;cursor:pointer;font-weight:500;font-size:.85em}
+  .engine-tab.active{background:#222;color:#fff;border-color:#222}
+
+  .engine-badge{padding:.1em .45em;border-radius:4px;font-size:.75em;text-transform:uppercase;font-weight:600}
+  .engine-vidstab{background:#e8f0fe;color:#185abc}
+  .engine-deshake{background:#e6f4ea;color:#137333}
+
+  .profile-toolbar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.9rem;padding-top:.8rem;border-top:1px solid #f0f0ee}
+
+  .video-card{background:#fff;border:1px solid #dcdcd8;border-radius:8px;padding:1rem;margin:1rem 0;box-shadow:0 1px 3px rgba(0,0,0,0.03)}
+  .video-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.4rem}
+  .video-player-wrap video{width:100%;max-height:300px;background:#000;border-radius:6px;margin-top:.4rem}
+  .scrubber-panel{background:#fafaf8;border:1px solid #e4e4e0;border-radius:6px;padding:.8rem;margin-top:.8rem}
+  .scrubber-row{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+
+  .profiles-checklist{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.6rem 0}
+  .profiles-checklist label{display:inline-flex;align-items:center;gap:.35rem;font-size:.85em;background:#fff;border:1px solid #d6d6d2;padding:.25em .65em;border-radius:1em;cursor:pointer}
+  .custom-prof-tag{border-color:#b5d4fe !important;background:#f0f6ff !important;color:#185abc !important}
+
   .preview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:.8rem}
   .preview-pane{background:#fafaf8;border:1px solid #e2e2df;border-radius:6px;padding:.6rem;display:flex;flex-direction:column}
   .preview-pane.orig-pane{background:#fff;border-color:#ccc}
@@ -49,7 +69,7 @@
   .slider-row{display:flex;align-items:center;gap:.4rem;margin-bottom:.3rem}
   .slider-row input[type="range"]{flex:1;margin:0}
   .val-badge{font-size:.8em;background:#eee;border-radius:4px;padding:.1em .4em;min-width:2.2em;text-align:center;font-variant-numeric:tabular-nums}
-  select,input[type="number"]{font:inherit;padding:.2em .4em;border:1px solid #ccc;border-radius:4px;background:#fff;font-size:.85em}
+  select,input[type="number"],input[type="text"]{font:inherit;padding:.2em .4em;border:1px solid #ccc;border-radius:4px;background:#fff;font-size:.85em}
   input[type="number"]{width:65px}
   input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
 </style>
@@ -59,116 +79,197 @@
   <h1 style="margin:0;">derattler <small>video de-shaker</small></h1>
   <a href="/benchmarks/comparison_viewer.html" target="_blank" class="badge cost-badge" style="text-decoration:none;font-size:0.9em;padding:0.35em 0.85em;border:1px solid #c2dbfe;border-radius:1em;">📊 Vidstab Benchmark Matrix</a>
 </div>
-<div class="card">
-  <div id="reapplyBanner" class="reapply-banner" hidden>
-    <span>Editing existing video: <b id="reapplyFilename"></b> (<span id="reapplySourceId" class="id"></span>)</span>
-    <button type="button" id="reapplyCancelBtn" class="right" style="padding:.2em .6em;font-size:.8em;">Cancel</button>
-  </div>
+
+<!-- Upload Card -->
+<div class="card" id="uploadCard">
+  <div style="font-weight:600;font-size:1em;margin-bottom:.6rem;">📤 Step 1: Upload Video</div>
   <div class="row">
     <input type="file" id="file" accept="video/*">
     <label id="dsWrap" hidden><input type="checkbox" id="downscale" checked> downscale 4K &rarr; 1080p</label>
-    <label id="previewWrap" style="font-size:.9em;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;">
-      <input type="checkbox" id="previewMode"> <b>Preview Mode</b> <small>(test 5s sample first)</small>
-    </label>
-    <button id="up">Stabilize</button>
+    <button type="button" id="up" class="btn-primary">Upload Video</button>
     <span id="msg"></span>
     <a href="#" id="forget" class="right muted">forget token</a>
     <progress id="prog" value="0" max="100" hidden></progress>
   </div>
+  <small style="display:block;margin-top:.4rem;color:#777;">Videos are staged directly to S3 with $0 compute cost. You can inspect the video and test 5-second previews before processing.</small>
+</div>
 
-  <div id="previewProfilesWrap" class="preview-profiles" hidden>
-    <span style="font-weight:600;font-size:.85em;color:#185abc;">Compare Profiles:</span>
-    <label><input type="checkbox" name="prevProf" value="handheld" checked> Handheld</label>
-    <label><input type="checkbox" name="prevProf" value="mild" checked> Mild Shake</label>
-    <label><input type="checkbox" name="prevProf" value="action" checked> Heavy Action</label>
-    <label><input type="checkbox" name="prevProf" value="tripod"> Virtual Tripod</label>
-    <label><input type="checkbox" name="prevProf" value="cinematic"> Cinematic Float</label>
+<!-- Staged Videos Section -->
+<div id="stagedSection">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:1.4rem 0 0.4rem;">
+    <h3 style="margin:0;font-size:1.1em;font-weight:600;">📹 Uploaded Videos</h3>
+    <button type="button" id="refreshVideosBtn" style="font-size:0.8em;padding:.2em .6em;">Refresh Videos</button>
   </div>
+  <div id="videos"></div>
+</div>
 
-
-  <div class="presets-row">
-    <span class="preset-label">Preset:</span>
-    <div id="presetsButtonsContainer" style="display:inline-flex;gap:.4rem;flex-wrap:wrap;align-items:center;">
-      <button type="button" class="preset-btn active" data-preset="handheld">Handheld (Default)</button>
-      <button type="button" class="preset-btn" data-preset="mild">Mild Shake</button>
-      <button type="button" class="preset-btn" data-preset="action">Heavy Action</button>
-      <button type="button" class="preset-btn" data-preset="tripod">Virtual Tripod</button>
-      <button type="button" class="preset-btn" data-preset="cinematic">Cinematic Float</button>
-    </div>
-    <select id="testingPresetSelect" style="font-size:.85em;padding:.2em .6em;border-radius:1em;border:1px solid #ccc;background:#fff;cursor:pointer;">
-      <option value="">🧪 Testing Variations...</option>
-    </select>
-    <button type="button" class="preset-btn" data-preset="custom" disabled>Custom</button>
+<!-- Custom Profile Manager & Fine Tuning Card -->
+<div class="card" id="profileManagerCard">
+  <div id="reapplyBanner" class="reapply-banner" hidden>
+    <span>Editing existing video: <b id="reapplyFilename"></b> (<span id="reapplySourceId" class="id"></span>)</span>
+    <button type="button" id="reapplyCancelBtn" class="right" style="padding:.2em .6em;font-size:.8em;">Cancel</button>
   </div>
 
   <details id="advDetails" class="adv-settings">
-    <summary>Advanced Vidstab Settings</summary>
-    <div class="grid">
-      <fieldset class="control-group">
-        <legend>Video Shakiness</legend>
-        <label class="field" for="shakiness"><span>Shakiness (1-10)</span><span class="val-badge" id="shakinessVal">8</span></label>
-        <div class="slider-row">
-          <input type="range" id="shakiness" min="1" max="10" value="8" step="1">
-        </div>
-        <label class="field" for="accuracy"><span>Accuracy (1-15)</span><span class="val-badge" id="accuracyVal">15</span></label>
-        <div class="slider-row">
-          <input type="range" id="accuracy" min="1" max="15" value="15" step="1">
-        </div>
-        <label class="field" for="stepsize"><span>Search Step Size</span>
-          <input type="number" id="stepsize" min="1" max="32" value="6" title="Step size of search grid (default 6). Values < 4 perform near-exhaustive searches and run very slowly on 4K.">
-        </label>
-      </fieldset>
+    <summary style="font-size:1em;font-weight:600;">🎛 Custom Profile Manager & Fine Tuning</summary>
 
-      <fieldset class="control-group">
-        <legend>Zoom Settings</legend>
-        <label class="field" for="optzoom"><span>Zoom Mode</span></label>
-        <select id="optzoom" style="width:100%;margin-top:.2rem">
-          <option value="1" selected>Optimal Static Zoom</option>
-          <option value="2">Adaptive Dynamic Zoom</option>
-          <option value="0">Disabled (no zoom)</option>
-        </select>
-        <label class="field" for="zoomspeed" style="margin-top:.5rem"><span>Zoom Speed</span><span class="val-badge" id="zoomspeedVal">0.25</span></label>
-        <div class="slider-row" id="zoomspeedRow">
-          <input type="range" id="zoomspeed" min="0.01" max="1.0" value="0.25" step="0.01" disabled>
-        </div>
-      </fieldset>
+    <div style="margin-top:.8rem;">
+      <div class="engine-tabs">
+        <button type="button" class="engine-tab active" data-engine="vidstab">Vidstab (Quality 2-Pass)</button>
+        <button type="button" class="engine-tab" data-engine="deshake">Deshake (Fast 1-Pass)</button>
+      </div>
 
-      <fieldset class="control-group">
-        <legend>Motion Tolerance</legend>
-        <label class="field" for="smoothing"><span>Smoothing Frames</span><span class="val-badge" id="smoothingVal">30</span></label>
-        <div class="slider-row">
-          <input type="range" id="smoothing" min="0" max="100" value="30" step="1">
+      <div class="presets-row" style="margin-top:0;border-top:none;padding-top:0;">
+        <span class="preset-label">Preset:</span>
+        <div id="presetsButtonsContainer" style="display:inline-flex;gap:.4rem;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="preset-btn active" data-preset="handheld">Handheld (Default)</button>
+          <button type="button" class="preset-btn" data-preset="mild">Mild Shake</button>
+          <button type="button" class="preset-btn" data-preset="action">Heavy Action</button>
+          <button type="button" class="preset-btn" data-preset="tripod">Virtual Tripod</button>
+          <button type="button" class="preset-btn" data-preset="cinematic">Cinematic Float</button>
+          <button type="button" class="preset-btn" data-preset="fast_deshake">Fast Deshake (1-Pass)</button>
         </div>
-        <label class="field" for="maxshift"><span>Max Shift (px)</span>
-          <input type="number" id="maxshift" min="-1" max="1000" value="-1" title="-1 for unlimited">
-        </label>
-        <label class="field" for="maxangle"><span>Max Angle (rad)</span>
-          <input type="number" id="maxangle" min="-1" max="3.14" step="0.05" value="-1" title="-1 for unlimited">
-        </label>
-      </fieldset>
+        <select id="testingPresetSelect" style="font-size:.85em;padding:.2em .6em;border-radius:1em;border:1px solid #ccc;background:#fff;cursor:pointer;">
+          <option value="">🧪 Testing Variations...</option>
+        </select>
+        <select id="customProfileSelect" style="font-size:.85em;padding:.2em .6em;border-radius:1em;border:1px solid #185abc;background:#f0f6ff;color:#185abc;cursor:pointer;">
+          <option value="">★ Custom Profiles...</option>
+        </select>
+        <button type="button" class="preset-btn" data-preset="custom" disabled>Custom</button>
+      </div>
 
-      <fieldset class="control-group">
-        <legend>Output Settings</legend>
-        <label class="field" for="crop"><span>Border Handling</span></label>
-        <select id="crop" style="width:100%;margin-top:.2rem">
-          <option value="0" selected>Crop to frame (no black borders)</option>
-          <option value="1">Show black borders</option>
-        </select>
-        <label class="field" for="interpol" style="margin-top:.5rem"><span>Interpolation</span></label>
-        <select id="interpol" style="width:100%;margin-top:.2rem">
-          <option value="bicubic" selected>Bicubic (high quality)</option>
-          <option value="bilinear">Bilinear</option>
-          <option value="linear">Linear</option>
-          <option value="no">No interpolation</option>
-        </select>
-        <label class="field" style="margin-top:.6rem;justify-content:flex-start;gap:.5rem">
-          <input type="checkbox" id="tripod"> Virtual Tripod Lock
-        </label>
-      </fieldset>
+      <!-- Vidstab Settings Grid -->
+      <div id="vidstabGrid" class="grid">
+        <fieldset class="control-group">
+          <legend>Video Shakiness</legend>
+          <label class="field" for="shakiness"><span>Shakiness (1-10)</span><span class="val-badge" id="shakinessVal">8</span></label>
+          <div class="slider-row">
+            <input type="range" id="shakiness" min="1" max="10" value="8" step="1">
+          </div>
+          <label class="field" for="accuracy"><span>Accuracy (1-15)</span><span class="val-badge" id="accuracyVal">15</span></label>
+          <div class="slider-row">
+            <input type="range" id="accuracy" min="1" max="15" value="15" step="1">
+          </div>
+          <label class="field" for="stepsize"><span>Search Step Size</span>
+            <input type="number" id="stepsize" min="1" max="32" value="6">
+          </label>
+        </fieldset>
+
+        <fieldset class="control-group">
+          <legend>Zoom Settings</legend>
+          <label class="field" for="optzoom"><span>Zoom Mode</span></label>
+          <select id="optzoom" style="width:100%;margin-top:.2rem">
+            <option value="1" selected>Optimal Static Zoom</option>
+            <option value="2">Adaptive Dynamic Zoom</option>
+            <option value="0">Disabled (no zoom)</option>
+          </select>
+          <label class="field" for="zoomspeed" style="margin-top:.5rem"><span>Zoom Speed</span><span class="val-badge" id="zoomspeedVal">0.25</span></label>
+          <div class="slider-row" id="zoomspeedRow">
+            <input type="range" id="zoomspeed" min="0.01" max="1.0" value="0.25" step="0.01" disabled>
+          </div>
+        </fieldset>
+
+        <fieldset class="control-group">
+          <legend>Motion Tolerance</legend>
+          <label class="field" for="smoothing"><span>Smoothing Frames</span><span class="val-badge" id="smoothingVal">30</span></label>
+          <div class="slider-row">
+            <input type="range" id="smoothing" min="0" max="100" value="30" step="1">
+          </div>
+          <label class="field" for="maxshift"><span>Max Shift (px)</span>
+            <input type="number" id="maxshift" min="-1" max="1000" value="-1" title="-1 for unlimited">
+          </label>
+          <label class="field" for="maxangle"><span>Max Angle (rad)</span>
+            <input type="number" id="maxangle" min="-1" max="3.14" step="0.05" value="-1" title="-1 for unlimited">
+          </label>
+        </fieldset>
+
+        <fieldset class="control-group">
+          <legend>Output Settings</legend>
+          <label class="field" for="crop"><span>Border Handling</span></label>
+          <select id="crop" style="width:100%;margin-top:.2rem">
+            <option value="0" selected>Crop to frame (no black borders)</option>
+            <option value="1">Show black borders</option>
+          </select>
+          <label class="field" for="interpol" style="margin-top:.5rem"><span>Interpolation</span></label>
+          <select id="interpol" style="width:100%;margin-top:.2rem">
+            <option value="bicubic" selected>Bicubic (high quality)</option>
+            <option value="bilinear">Bilinear</option>
+            <option value="linear">Linear</option>
+            <option value="no">No interpolation</option>
+          </select>
+          <label class="field" style="margin-top:.6rem;justify-content:flex-start;gap:.5rem">
+            <input type="checkbox" id="tripod"> Virtual Tripod Lock
+          </label>
+        </fieldset>
+      </div>
+
+      <!-- Deshake Settings Grid -->
+      <div id="deshakeGrid" class="grid" hidden>
+        <fieldset class="control-group">
+          <legend>Motion Search Radius</legend>
+          <label class="field" for="dsRx"><span>Horizontal Extent (rx 1-64)</span><span class="val-badge" id="dsRxVal">64</span></label>
+          <div class="slider-row">
+            <input type="range" id="dsRx" min="1" max="64" value="64" step="1">
+          </div>
+          <label class="field" for="dsRy"><span>Vertical Extent (ry 1-64)</span><span class="val-badge" id="dsRyVal">64</span></label>
+          <div class="slider-row">
+            <input type="range" id="dsRy" min="1" max="64" value="64" step="1">
+          </div>
+          <label class="field" for="dsBlocksize"><span>Block Size</span>
+            <select id="dsBlocksize">
+              <option value="4">4 px</option>
+              <option value="8">8 px</option>
+              <option value="16">16 px</option>
+              <option value="32" selected>32 px (default)</option>
+              <option value="64">64 px</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset class="control-group">
+          <legend>Detection & Search</legend>
+          <label class="field" for="dsContrast"><span>Contrast Threshold (1-255)</span><span class="val-badge" id="dsContrastVal">125</span></label>
+          <div class="slider-row">
+            <input type="range" id="dsContrast" min="1" max="255" value="125" step="1">
+          </div>
+          <label class="field" for="dsSearch"><span>Search Strategy</span>
+            <select id="dsSearch">
+              <option value="0" selected>0 - Exhaustive Search</option>
+              <option value="1">1 - 16x16 Sub-search</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset class="control-group">
+          <legend>Edge Handling</legend>
+          <label class="field" for="dsEdge"><span>Edge Mode</span></label>
+          <select id="dsEdge" style="width:100%;margin-top:.2rem">
+            <option value="mirror" selected>Mirror (reflect borders)</option>
+            <option value="clamp">Clamp (stretch edge pixels)</option>
+            <option value="blank">Blank (black borders)</option>
+            <option value="original">Original (keep raw borders)</option>
+          </select>
+        </fieldset>
+      </div>
+
+      <!-- Profile Action Toolbar -->
+      <div class="profile-toolbar">
+        <button type="button" id="saveProfileBtn">💾 Save As Profile</button>
+        <button type="button" id="exportProfilesBtn">📥 Download Profiles (JSON)</button>
+        <button type="button" id="importProfilesBtn">📤 Upload Profiles (JSON)</button>
+        <input type="file" id="importProfilesInput" accept=".json,application/json" hidden>
+        <button type="button" id="deleteProfileBtn" style="color:#c00;" hidden>🗑 Delete Selected Profile</button>
+      </div>
     </div>
   </details>
 </div>
+
+<!-- Jobs Section -->
+<div style="display:flex;justify-content:space-between;align-items:center;margin:1.4rem 0 0.4rem;">
+  <h3 style="margin:0;font-size:1.1em;font-weight:600;">🎬 Processing & Previews</h3>
+</div>
 <div id="jobs"></div>
+
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -217,57 +318,287 @@ function fmtTimeAgo(isoString) {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
-function estimateCompute(duration, width, height, downscale) {
-  let effectiveMps;
-  if (downscale && (width >= 3840 || height >= 2160)) {
-    effectiveMps = (duration * (width * height + 1920 * 1080) / 2) / 1e6;
-  } else {
-    effectiveMps = (duration * width * height) / 1e6;
+// ---- Custom Profile Management in localStorage ----
+const CUSTOM_PROFILES_KEY = 'derattler_custom_profiles';
+
+function loadCustomProfiles() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PROFILES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (_) {
+    return {};
   }
-  const dur = Math.max(60, Math.round(50 + effectiveMps * 1.53));
-  const cost = dur * (0.047 / 3600);
-  return { dur, cost };
 }
 
-function updateUploadEstimate() {
-  if (!currentVideoMeta) return;
-  const { duration, width, height } = currentVideoMeta;
-  const ds = !$('#dsWrap').hidden && $('#downscale').checked;
-  const est = estimateCompute(duration, width, height, ds);
-  $('#msg').innerHTML = `${Math.round(duration)}s @ ${width}x${height} &rarr; <b>Spot EC2</b> &middot; Est: ~${fmtDuration(est.dur)} &middot; Est. cost: ~${fmtCost(est.cost)}`;
+function saveCustomProfiles(profiles) {
+  localStorage.setItem(CUSTOM_PROFILES_KEY, JSON.stringify(profiles));
+  updateCustomProfilesDropdown();
+  refreshStagedVideosChecklists();
 }
 
-$('#file').onchange = () => {
-  const f = $('#file').files[0];
-  if (!f) { currentVideoMeta = null; $('#msg').textContent = ''; return; }
-  const v = document.createElement('video');
-  const url = URL.createObjectURL(f);
-  v.preload = 'metadata';
-  v.onloadedmetadata = () => {
-    const is4k = v.videoWidth >= 3840 || v.videoHeight >= 2160;
-    $('#dsWrap').hidden = !is4k;
-    $('#downscale').checked = is4k;
-    currentVideoMeta = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
-    updateUploadEstimate();
-    URL.revokeObjectURL(url);
+function getAllProfiles() {
+  const custom = loadCustomProfiles();
+  return { ...PRESETS, ...custom };
+}
+
+function updateCustomProfilesDropdown() {
+  const sel = $('#customProfileSelect');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">★ Custom Profiles...</option>';
+  const custom = loadCustomProfiles();
+  const keys = Object.keys(custom);
+  if (keys.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = "";
+    opt.textContent = "(No custom profiles saved yet)";
+    opt.disabled = true;
+    sel.appendChild(opt);
+    return;
+  }
+  keys.forEach(k => {
+    const p = custom[k];
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = `${p.label || k} [${p.engine || 'vidstab'}]`;
+    sel.appendChild(opt);
+  });
+}
+
+function exportProfiles() {
+  const custom = loadCustomProfiles();
+  const blob = new Blob([JSON.stringify(custom, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'derattler-profiles.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function importProfiles(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (!data || typeof data !== 'object') throw new Error('File does not contain valid JSON object');
+      const custom = loadCustomProfiles();
+      let imported = 0;
+      for (const [k, p] of Object.entries(data)) {
+        if (!p || typeof p !== 'object') continue;
+        const profId = p.id || k;
+        custom[profId] = {
+          id: profId,
+          label: p.label || profId,
+          engine: p.engine === 'deshake' ? 'deshake' : 'vidstab',
+          category: 'custom',
+          params: p.params || p
+        };
+        imported++;
+      }
+      saveCustomProfiles(custom);
+      alert(`Successfully imported ${imported} custom profile(s)!`);
+    } catch (err) {
+      alert('Failed to import profiles: ' + err.message);
+    }
   };
-  v.onerror = () => {
-    $('#dsWrap').hidden = true;
-    currentVideoMeta = null;
-    $('#msg').textContent = 'could not read metadata';
-    URL.revokeObjectURL(url);
-  };
-  v.src = url;
+  reader.readAsText(file);
+}
+
+$('#exportProfilesBtn').onclick = exportProfiles;
+$('#importProfilesBtn').onclick = () => $('#importProfilesInput').click();
+$('#importProfilesInput').onchange = () => {
+  const f = $('#importProfilesInput').files[0];
+  if (f) {
+    importProfiles(f);
+    $('#importProfilesInput').value = '';
+  }
 };
 
-$('#downscale').onchange = () => updateUploadEstimate();
+$('#saveProfileBtn').onclick = () => {
+  const engine = currentEngine;
+  const name = prompt(`Enter a name for this custom ${engine} profile:`);
+  if (!name || !name.trim()) return;
+  const cleanId = 'custom_' + name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_') + '_' + Date.now().toString(36).slice(-3);
+  const params = engine === 'deshake' ? getDeshakeParams() : getVidstabParams();
+  const custom = loadCustomProfiles();
+  custom[cleanId] = {
+    id: cleanId,
+    label: name.trim(),
+    engine: engine,
+    category: 'custom',
+    params: params
+  };
+  saveCustomProfiles(custom);
+  $('#customProfileSelect').value = cleanId;
+  $('#deleteProfileBtn').hidden = false;
+  alert(`Profile "${name.trim()}" saved! You can now select it in preview comparisons.`);
+};
+
+$('#deleteProfileBtn').onclick = () => {
+  const sel = $('#customProfileSelect');
+  const profId = sel.value;
+  if (!profId) return;
+  const custom = loadCustomProfiles();
+  if (custom[profId]) {
+    if (confirm(`Delete custom profile "${custom[profId].label || profId}"?`)) {
+      delete custom[profId];
+      saveCustomProfiles(custom);
+      $('#deleteProfileBtn').hidden = true;
+      applyPreset('handheld');
+    }
+  }
+};
+
+$('#customProfileSelect').onchange = () => {
+  const sel = $('#customProfileSelect');
+  if (sel.value) {
+    const custom = loadCustomProfiles();
+    const prof = custom[sel.value];
+    if (prof) {
+      setEngine(prof.engine || 'vidstab');
+      applyCustomParams(prof.engine || 'vidstab', prof.params);
+      setActivePreset('custom');
+      $('#deleteProfileBtn').hidden = false;
+    }
+  } else {
+    $('#deleteProfileBtn').hidden = true;
+  }
+};
+
+// ---- Engine Switcher & Form Inputs ----
+let currentEngine = 'vidstab';
+
+function setEngine(engine) {
+  currentEngine = engine;
+  document.querySelectorAll('.engine-tab').forEach(tab => {
+    tab.classList.toggle('active', tab.dataset.engine === engine);
+  });
+  $('#vidstabGrid').hidden = (engine !== 'vidstab');
+  $('#deshakeGrid').hidden = (engine !== 'deshake');
+}
+
+document.querySelectorAll('.engine-tab').forEach(tab => {
+  tab.onclick = () => {
+    setEngine(tab.dataset.engine);
+    setActivePreset('custom');
+  };
+});
+
+function updateReadouts() {
+  $('#shakinessVal').textContent = $('#shakiness').value;
+  $('#accuracyVal').textContent = $('#accuracy').value;
+  $('#zoomspeedVal').textContent = parseFloat($('#zoomspeed').value).toFixed(2);
+  $('#smoothingVal').textContent = $('#smoothing').value;
+
+  const isAdaptive = $('#optzoom').value === '2';
+  $('#zoomspeed').disabled = !isAdaptive;
+  $('#zoomspeedRow').style.opacity = isAdaptive ? '1' : '0.5';
+
+  const isTripod = $('#tripod').checked;
+  $('#smoothing').disabled = isTripod;
+  if (isTripod) {
+    $('#smoothing').value = 0;
+    $('#smoothingVal').textContent = '0';
+  }
+
+  $('#dsRxVal').textContent = $('#dsRx').value;
+  $('#dsRyVal').textContent = $('#dsRy').value;
+  $('#dsContrastVal').textContent = $('#dsContrast').value;
+}
+
+function getVidstabParams() {
+  return {
+    shakiness: parseInt($('#shakiness').value, 10),
+    accuracy: parseInt($('#accuracy').value, 10),
+    stepsize: parseInt($('#stepsize').value, 10),
+    optzoom: parseInt($('#optzoom').value, 10),
+    zoomspeed: parseFloat($('#zoomspeed').value),
+    smoothing: $('#tripod').checked ? 0 : parseInt($('#smoothing').value, 10),
+    maxshift: parseInt($('#maxshift').value, 10),
+    maxangle: parseFloat($('#maxangle').value),
+    crop: parseInt($('#crop').value, 10),
+    tripod: $('#tripod').checked ? 1 : 0,
+    interpol: $('#interpol').value
+  };
+}
+
+function getDeshakeParams() {
+  return {
+    rx: parseInt($('#dsRx').value, 10),
+    ry: parseInt($('#dsRy').value, 10),
+    edge: $('#dsEdge').value,
+    blocksize: parseInt($('#dsBlocksize').value, 10),
+    contrast: parseInt($('#dsContrast').value, 10),
+    search: parseInt($('#dsSearch').value, 10)
+  };
+}
+
+function applyCustomParams(engine, p) {
+  if (!p) return;
+  if (engine === 'deshake') {
+    if (p.rx != null) $('#dsRx').value = p.rx;
+    if (p.ry != null) $('#dsRy').value = p.ry;
+    if (p.edge != null) $('#dsEdge').value = p.edge;
+    if (p.blocksize != null) $('#dsBlocksize').value = p.blocksize;
+    if (p.contrast != null) $('#dsContrast').value = p.contrast;
+    if (p.search != null) $('#dsSearch').value = p.search;
+  } else {
+    if (p.shakiness != null) $('#shakiness').value = p.shakiness;
+    if (p.accuracy != null) $('#accuracy').value = p.accuracy;
+    if (p.stepsize != null) $('#stepsize').value = p.stepsize;
+    if (p.optzoom != null) $('#optzoom').value = p.optzoom;
+    if (p.zoomspeed != null) $('#zoomspeed').value = p.zoomspeed;
+    if (p.smoothing != null) $('#smoothing').value = p.smoothing;
+    if (p.maxshift != null) $('#maxshift').value = p.maxshift;
+    if (p.maxangle != null) $('#maxangle').value = p.maxangle;
+    if (p.crop != null) $('#crop').value = p.crop;
+    if (p.interpol != null) $('#interpol').value = p.interpol;
+    if (p.tripod != null) $('#tripod').checked = p.tripod === 1;
+  }
+  updateReadouts();
+}
+
+function applyPreset(name) {
+  const all = getAllProfiles();
+  const presetEntry = all[name];
+  if (!presetEntry) return;
+  const engine = presetEntry.engine || 'vidstab';
+  setEngine(engine);
+  const p = presetEntry.params || presetEntry;
+  applyCustomParams(engine, p);
+  setActivePreset(name);
+  if ($('#customProfileSelect')) {
+    $('#customProfileSelect').value = (presetEntry.category === 'custom') ? name : '';
+    $('#deleteProfileBtn').hidden = (presetEntry.category !== 'custom');
+  }
+}
+
+function setActivePreset(name) {
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.preset === name);
+  });
+  const sel = $('#testingPresetSelect');
+  if (sel && (!name || PRESETS[name]?.category !== 'testing')) {
+    sel.value = "";
+  }
+}
+
+const advInputs = ['#shakiness', '#accuracy', '#stepsize', '#optzoom', '#zoomspeed', '#smoothing', '#maxshift', '#maxangle', '#crop', '#interpol', '#tripod',
+                   '#dsRx', '#dsRy', '#dsEdge', '#dsBlocksize', '#dsContrast', '#dsSearch'];
+advInputs.forEach(sel => {
+  const el = $(sel);
+  if (el) {
+    el.oninput = () => { setActivePreset('custom'); updateReadouts(); };
+    el.onchange = () => { setActivePreset('custom'); updateReadouts(); };
+  }
+});
 
 const DEFAULT_FALLBACK_PRESETS = {
-  handheld: { label: "Handheld (Default)", category: "production", params: { shakiness: 8, accuracy: 10, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
-  mild:     { label: "Mild Shake", category: "production", params: { shakiness: 4, accuracy: 8, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 15, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
-  action:   { label: "Heavy Action", category: "production", params: { shakiness: 10, accuracy: 12, stepsize: 6, optzoom: 2, zoomspeed: 0.25, smoothing: 45, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
-  tripod:   { label: "Virtual Tripod", category: "production", params: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 0, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 1, interpol: "bicubic" } },
-  cinematic:{ label: "Cinematic Float", category: "production", params: { shakiness: 6, accuracy: 12, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 60, maxshift: 150, maxangle: 0.5, crop: 0, tripod: 0, interpol: "bicubic" } }
+  handheld: { label: "Handheld (Default)", engine: "vidstab", category: "production", params: { shakiness: 8, accuracy: 10, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 30, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  mild:     { label: "Mild Shake", engine: "vidstab", category: "production", params: { shakiness: 4, accuracy: 8, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 15, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  action:   { label: "Heavy Action", engine: "vidstab", category: "production", params: { shakiness: 10, accuracy: 12, stepsize: 6, optzoom: 2, zoomspeed: 0.25, smoothing: 45, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 0, interpol: "bicubic" } },
+  tripod:   { label: "Virtual Tripod", engine: "vidstab", category: "production", params: { shakiness: 8, accuracy: 15, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 0, maxshift: -1, maxangle: -1.0, crop: 0, tripod: 1, interpol: "bicubic" } },
+  cinematic:{ label: "Cinematic Float", engine: "vidstab", category: "production", params: { shakiness: 6, accuracy: 12, stepsize: 6, optzoom: 1, zoomspeed: 0.25, smoothing: 60, maxshift: 150, maxangle: 0.5, crop: 0, tripod: 0, interpol: "bicubic" } },
+  fast_deshake: { label: "Fast Deshake (1-Pass)", engine: "deshake", category: "production", params: { rx: 64, ry: 64, edge: "mirror", blocksize: 32, contrast: 125, search: 0 } }
 };
 
 const PRESETS = (window.PRESETS && Object.keys(window.PRESETS).length > 0) ? window.PRESETS : DEFAULT_FALLBACK_PRESETS;
@@ -292,99 +623,6 @@ function initTestingPresets() {
   };
 }
 
-function setActivePreset(name) {
-  const isCustom = (name === 'custom');
-  document.querySelectorAll('.preset-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.preset === name);
-  });
-  const sel = $('#testingPresetSelect');
-  if (sel && (!name || PRESETS[name]?.category !== 'testing')) {
-    sel.value = "";
-  }
-}
-
-function updateReadouts() {
-  $('#shakinessVal').textContent = $('#shakiness').value;
-  $('#accuracyVal').textContent = $('#accuracy').value;
-  $('#zoomspeedVal').textContent = parseFloat($('#zoomspeed').value).toFixed(2);
-  $('#smoothingVal').textContent = $('#smoothing').value;
-
-  const isAdaptive = $('#optzoom').value === '2';
-  $('#zoomspeed').disabled = !isAdaptive;
-  $('#zoomspeedRow').style.opacity = isAdaptive ? '1' : '0.5';
-
-  const isTripod = $('#tripod').checked;
-  $('#smoothing').disabled = isTripod;
-  if (isTripod) {
-    $('#smoothing').value = 0;
-    $('#smoothingVal').textContent = '0';
-  }
-}
-
-function applyPreset(name) {
-  const presetEntry = PRESETS[name];
-  if (!presetEntry) return;
-  const p = presetEntry.params || presetEntry;
-  applyCustomParams(p);
-  setActivePreset(name);
-}
-
-function applyCustomParams(p) {
-  if (!p) return;
-  if (p.shakiness != null) $('#shakiness').value = p.shakiness;
-  if (p.accuracy != null) $('#accuracy').value = p.accuracy;
-  if (p.stepsize != null) $('#stepsize').value = p.stepsize;
-  if (p.optzoom != null) $('#optzoom').value = p.optzoom;
-  if (p.zoomspeed != null) $('#zoomspeed').value = p.zoomspeed;
-  if (p.smoothing != null) $('#smoothing').value = p.smoothing;
-  if (p.maxshift != null) $('#maxshift').value = p.maxshift;
-  if (p.maxangle != null) $('#maxangle').value = p.maxangle;
-  if (p.crop != null) $('#crop').value = p.crop;
-  if (p.interpol != null) $('#interpol').value = p.interpol;
-  if (p.tripod != null) $('#tripod').checked = p.tripod === 1;
-
-  updateReadouts();
-}
-
-let currentReapplySource = null;
-
-function setReapplyMode(sourceJobId, filename, vidstabParams) {
-  currentReapplySource = { id: sourceJobId, name: filename };
-  $('#reapplyFilename').textContent = filename;
-  $('#reapplySourceId').textContent = sourceJobId;
-  $('#reapplyBanner').hidden = false;
-  $('#file').disabled = true;
-  $('#previewWrap').hidden = true;
-  $('#previewProfilesWrap').hidden = true;
-  $('#up').textContent = 'Re-Stabilize Existing File';
-  if (vidstabParams) {
-    applyCustomParams(vidstabParams);
-  }
-  $('#advDetails').open = true;
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function cancelReapplyMode() {
-  currentReapplySource = null;
-  $('#reapplyBanner').hidden = true;
-  $('#file').disabled = false;
-  $('#previewWrap').hidden = false;
-  const isPrev = $('#previewMode').checked;
-  $('#previewProfilesWrap').hidden = !isPrev;
-  $('#up').textContent = isPrev ? 'Generate 5s Previews' : 'Stabilize';
-}
-$('#reapplyCancelBtn').onclick = cancelReapplyMode;
-
-$('#previewMode').onchange = () => {
-  const isPrev = $('#previewMode').checked;
-  $('#previewProfilesWrap').hidden = !isPrev;
-  if (!currentReapplySource) {
-    $('#up').textContent = isPrev ? 'Generate 5s Previews' : 'Stabilize';
-  }
-};
-
-initTestingPresets();
-
 document.querySelectorAll('.preset-btn').forEach(btn => {
   if (btn.dataset.preset === 'custom') return;
   btn.onclick = () => {
@@ -394,82 +632,49 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
   };
 });
 
-const advInputs = ['#shakiness', '#accuracy', '#stepsize', '#optzoom', '#zoomspeed', '#smoothing', '#maxshift', '#maxangle', '#crop', '#interpol', '#tripod'];
-advInputs.forEach(sel => {
-  $(sel).oninput = () => {
-    setActivePreset('custom');
-    updateReadouts();
+// ---- Step 1: Upload Video Directly to S3 raw/ ----
+$('#file').onchange = () => {
+  const f = $('#file').files[0];
+  if (!f) { currentVideoMeta = null; $('#msg').textContent = ''; return; }
+  const v = document.createElement('video');
+  const url = URL.createObjectURL(f);
+  v.preload = 'metadata';
+  v.onloadedmetadata = () => {
+    const is4k = v.videoWidth >= 3840 || v.videoHeight >= 2160;
+    $('#dsWrap').hidden = !is4k;
+    $('#downscale').checked = is4k;
+    currentVideoMeta = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
+    $('#msg').innerHTML = `${Math.round(v.duration)}s @ ${v.videoWidth}x${v.videoHeight}`;
+    URL.revokeObjectURL(url);
   };
-  $(sel).onchange = () => {
-    setActivePreset('custom');
-    updateReadouts();
+  v.onerror = () => {
+    $('#dsWrap').hidden = true;
+    currentVideoMeta = null;
+    $('#msg').textContent = 'could not read metadata';
+    URL.revokeObjectURL(url);
   };
-});
-
-function getVidstabParams() {
-  return {
-    shakiness: parseInt($('#shakiness').value, 10),
-    accuracy: parseInt($('#accuracy').value, 10),
-    stepsize: parseInt($('#stepsize').value, 10),
-    optzoom: parseInt($('#optzoom').value, 10),
-    zoomspeed: parseFloat($('#zoomspeed').value),
-    smoothing: $('#tripod').checked ? 0 : parseInt($('#smoothing').value, 10),
-    maxshift: parseInt($('#maxshift').value, 10),
-    maxangle: parseFloat($('#maxangle').value),
-    crop: parseInt($('#crop').value, 10),
-    tripod: $('#tripod').checked ? 1 : 0,
-    interpol: $('#interpol').value
-  };
-}
+  v.src = url;
+};
 
 $('#up').onclick = async () => {
-  if (currentReapplySource) {
-    $('#msg').textContent = '';
-    try {
-      const payload = {
-        source_job_id: currentReapplySource.id,
-        mode: 'full',
-        downscale: !$('#dsWrap').hidden && $('#downscale').checked,
-        vidstab: getVidstabParams()
-      };
-      await api('POST', '/jobs', payload);
-      cancelReapplyMode();
-      $('#msg').textContent = 'queued re-stabilize on existing file';
-      refresh();
-    } catch (e) { $('#msg').textContent = e.message; }
-    return;
-  }
-
   const f = $('#file').files[0];
   if (!f) return;
-  $('#msg').textContent = '';
-  const isPreview = $('#previewMode').checked;
+  $('#msg').textContent = 'Requesting upload...';
+  $('#up').disabled = true;
   try {
     const payload = {
       filename: f.name,
-      backend: 'ec2',
-      downscale: !$('#dsWrap').hidden && $('#downscale').checked,
-      mode: isPreview ? 'preview' : 'full'
+      duration: currentVideoMeta?.duration,
+      width: currentVideoMeta?.width,
+      height: currentVideoMeta?.height
     };
-    if (isPreview) {
-      const profs = Array.from(document.querySelectorAll('input[name="prevProf"]:checked')).map(el => el.value);
-      if (profs.length === 0) throw new Error('Please select at least one profile for preview');
-      payload.profiles = profs;
-    } else {
-      payload.vidstab = getVidstabParams();
-    }
-    if (currentVideoMeta) {
-      payload.duration = currentVideoMeta.duration;
-      payload.width = currentVideoMeta.width;
-      payload.height = currentVideoMeta.height;
-    }
-    const job = await api('POST', '/jobs', payload);
+    const uploadSpec = await api('POST', '/videos', payload);
     const fd = new FormData();
-    for (const [k, v] of Object.entries(job.fields)) fd.append(k, v);
-    fd.append('file', f);                       // S3 requires the file field last
+    for (const [k, v] of Object.entries(uploadSpec.fields)) fd.append(k, v);
+    fd.append('file', f);
     await new Promise((ok, ko) => {
       const x = new XMLHttpRequest();
-      x.open('POST', job.url);
+      x.open('POST', uploadSpec.url);
       x.upload.onprogress = e => { $('#prog').hidden = false; $('#prog').value = 100 * e.loaded / e.total; };
       x.onload = () => x.status < 300 ? ok() : ko(new Error('S3 rejected upload: ' + x.status + ' ' + x.responseText.replace(/<[^>]+>/g, ' ').trim().slice(0, 200)));
       x.onerror = () => ko(new Error('upload failed (network / CORS)'));
@@ -477,13 +682,227 @@ $('#up').onclick = async () => {
     });
     $('#file').value = '';
     currentVideoMeta = null;
-    $('#msg').textContent = isPreview ? 'uploaded, generating 5s previews' : 'uploaded, queued';
-    refresh();
-  } catch (e) { $('#msg').textContent = e.message; }
-  finally { $('#prog').hidden = true; }
+    $('#msg').textContent = 'Uploaded successfully!';
+    await refreshVideos();
+  } catch (e) {
+    $('#msg').textContent = 'Upload error: ' + e.message;
+  } finally {
+    $('#prog').hidden = true;
+    $('#up').disabled = false;
+  }
 };
 
+// ---- Step 2: Staged Videos Section ----
+let stagedVideos = [];
 
+function buildProfileChecklistHtml(prefixId) {
+  const all = getAllProfiles();
+  let html = '';
+  // Built-in presets
+  for (const [k, p] of Object.entries(all)) {
+    if (p.category === 'testing') continue;
+    const isChecked = ['handheld', 'mild', 'fast_deshake'].includes(k) ? 'checked' : '';
+    const isCustom = (p.category === 'custom');
+    const badgeCls = isCustom ? 'custom-prof-tag' : '';
+    const engBadge = p.engine === 'deshake' ? '<span class="engine-badge engine-deshake">deshake</span>' : '<span class="engine-badge engine-vidstab">vidstab</span>';
+    html += `<label class="${badgeCls}"><input type="checkbox" name="${prefixId}_prof" value="${esc(k)}" ${isChecked}> <span>${esc(p.label || k)}</span> ${engBadge}</label>`;
+  }
+  return html;
+}
+
+function refreshStagedVideosChecklists() {
+  document.querySelectorAll('.video-card').forEach(card => {
+    const vidId = card.dataset.id;
+    const container = card.querySelector('.profiles-checklist');
+    if (container) {
+      const checkedVals = Array.from(container.querySelectorAll('input:checked')).map(el => el.value);
+      container.innerHTML = buildProfileChecklistHtml(vidId);
+      container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        if (checkedVals.includes(cb.value)) cb.checked = true;
+      });
+    }
+  });
+}
+
+function renderStagedVideoCard(v) {
+  const card = document.createElement('div');
+  card.className = 'video-card';
+  card.dataset.id = v.id;
+
+  const durStr = v.duration ? `${fmtDuration(v.duration)}` : '';
+  const dimStr = v.width && v.height ? `@ ${v.width}x${v.height}` : '';
+  const dateStr = v.created_at ? fmtTimeAgo(v.created_at) : '';
+
+  card.innerHTML = `
+    <div class="video-header">
+      <div>
+        <b style="font-size:1.05em;">${esc(v.name)}</b>
+        <span class="badge" style="margin-left:.4rem;">${esc(durStr)} ${esc(dimStr)}</span>
+        <span class="badge time-badge">${esc(dateStr)}</span>
+      </div>
+      <div>
+        <button type="button" class="btn-del-video" data-id="${esc(v.id)}" style="color:#c00;font-size:0.8em;padding:.2em .6em;">Delete Video</button>
+      </div>
+    </div>
+    <div class="video-player-wrap">
+      <video id="player_${esc(v.id)}" src="${esc(v.url)}" controls preload="metadata"></video>
+    </div>
+    <div class="scrubber-panel">
+      <div style="font-weight:600;font-size:0.9em;margin-bottom:.5rem;">⏱ Step 2: Choose 5-Second Preview Sample</div>
+      <div class="scrubber-row">
+        <label style="cursor:pointer;font-size:0.9em;"><input type="radio" name="sample_mode_${esc(v.id)}" value="custom" checked> At Time:</label>
+        <input type="number" id="start_${esc(v.id)}" min="0" max="${Math.max(0, (v.duration || 60) - 5)}" step="0.5" value="0.0" style="width:70px;">
+        <span>seconds</span>
+        <button type="button" class="btn-sync-time" data-id="${esc(v.id)}" style="font-size:0.85em;padding:.2em .6em;">⏱ Use Current Player Time</button>
+        <label style="cursor:pointer;font-size:0.9em;margin-left:auto;"><input type="radio" name="sample_mode_${esc(v.id)}" value="random"> Random 5s Slice</label>
+      </div>
+
+      <div style="font-weight:600;font-size:0.9em;margin-top:.8rem;">🎛 Step 3: Select Profiles to Compare in Preview</div>
+      <div class="profiles-checklist">
+        ${buildProfileChecklistHtml(v.id)}
+      </div>
+
+      <div style="display:flex;gap:.6rem;align-items:center;margin-top:.8rem;flex-wrap:wrap;">
+        <button type="button" class="btn-generate-previews btn-primary" data-id="${esc(v.id)}">🚀 Generate Previews</button>
+        <button type="button" class="btn-full-pass-direct" data-id="${esc(v.id)}" data-name="${esc(v.name)}">⚡ Stabilize Full Video Directly...</button>
+        <span class="preview-status" style="font-size:0.85em;color:#666;"></span>
+      </div>
+    </div>
+  `;
+
+  const player = card.querySelector(`#player_${v.id}`);
+  const startInput = card.querySelector(`#start_${v.id}`);
+  const syncBtn = card.querySelector('.btn-sync-time');
+  const radioCustom = card.querySelector(`input[name="sample_mode_${v.id}"][value="custom"]`);
+  const radioRandom = card.querySelector(`input[name="sample_mode_${v.id}"][value="random"]`);
+
+  syncBtn.onclick = () => {
+    radioCustom.checked = true;
+    startInput.disabled = false;
+    const cur = player.currentTime || 0;
+    startInput.value = cur.toFixed(1);
+  };
+
+  radioRandom.onchange = () => { if (radioRandom.checked) startInput.disabled = true; };
+  radioCustom.onchange = () => { if (radioCustom.checked) startInput.disabled = false; };
+
+  return card;
+}
+
+async function refreshVideos() {
+  try {
+    const list = await api('GET', '/videos');
+    stagedVideos = list || [];
+    const container = $('#videos');
+    if (stagedVideos.length === 0) {
+      container.innerHTML = '<div class="card" style="color:#777;font-size:0.9em;">No uploaded videos yet. Pick a file above to upload.</div>';
+      return;
+    }
+    container.innerHTML = '';
+    stagedVideos.forEach(v => {
+      container.appendChild(renderStagedVideoCard(v));
+    });
+  } catch (err) {
+    $('#videos').innerHTML = `<div class="card" style="color:#c00;">Failed to load staged videos: ${esc(err.message)}</div>`;
+  }
+}
+$('#refreshVideosBtn').onclick = refreshVideos;
+
+$('#videos').addEventListener('click', async e => {
+  const delBtn = e.target.closest('.btn-del-video');
+  if (delBtn) {
+    const vidId = delBtn.dataset.id;
+    if (confirm('Delete uploaded video ' + vidId + '?')) {
+      delBtn.disabled = true;
+      try {
+        await api('DELETE', '/videos/' + vidId);
+        await refreshVideos();
+      } catch (err) {
+        alert('Failed to delete video: ' + err.message);
+      }
+    }
+    return;
+  }
+
+  const prevBtn = e.target.closest('.btn-generate-previews');
+  if (prevBtn) {
+    const card = prevBtn.closest('.video-card');
+    const vidId = prevBtn.dataset.id;
+    const isRandom = card.querySelector(`input[name="sample_mode_${vidId}"][value="random"]`).checked;
+    const startVal = isRandom ? null : parseFloat(card.querySelector(`#start_${vidId}`).value || '0');
+    const checkedBoxes = Array.from(card.querySelectorAll(`input[name="${vidId}_prof"]:checked`));
+    if (checkedBoxes.length === 0) {
+      alert('Please check at least one profile to generate previews for.');
+      return;
+    }
+    const all = getAllProfiles();
+    const profilesPayload = checkedBoxes.map(cb => {
+      const pid = cb.value;
+      const p = all[pid];
+      if (p) {
+        return {
+          id: pid,
+          label: p.label || pid,
+          engine: p.engine || 'vidstab',
+          params: p.params || p
+        };
+      }
+      return pid;
+    });
+
+    prevBtn.disabled = true;
+    prevBtn.textContent = 'Queueing Previews...';
+    try {
+      await api('POST', '/jobs', {
+        source_video_id: vidId,
+        mode: 'preview',
+        sample_start_s: startVal,
+        sample_duration_s: 5.0,
+        profiles: profilesPayload
+      });
+      refresh();
+      window.scrollTo({ top: $('#jobs').offsetTop - 60, behavior: 'smooth' });
+    } catch (err) {
+      alert('Failed to launch preview generation: ' + err.message);
+    } finally {
+      prevBtn.disabled = false;
+      prevBtn.textContent = '🚀 Generate Previews';
+    }
+    return;
+  }
+
+  const directFullBtn = e.target.closest('.btn-full-pass-direct');
+  if (directFullBtn) {
+    const vidId = directFullBtn.dataset.id;
+    const filename = directFullBtn.dataset.name;
+    setReapplyMode(vidId, filename);
+    return;
+  }
+});
+
+// ---- Reapply Mode Helper ----
+let currentReapplySource = null;
+
+function setReapplyMode(sourceJobId, filename, profileParams, engine) {
+  currentReapplySource = { id: sourceJobId, name: filename };
+  $('#reapplyFilename').textContent = filename;
+  $('#reapplySourceId').textContent = sourceJobId;
+  $('#reapplyBanner').hidden = false;
+  if (engine) setEngine(engine);
+  if (profileParams) {
+    applyCustomParams(engine || currentEngine, profileParams);
+  }
+  $('#advDetails').open = true;
+  window.scrollTo({ top: $('#profileManagerCard').offsetTop - 60, behavior: 'smooth' });
+}
+
+function cancelReapplyMode() {
+  currentReapplySource = null;
+  $('#reapplyBanner').hidden = true;
+}
+$('#reapplyCancelBtn').onclick = cancelReapplyMode;
+
+// ---- Jobs & Preview Grid Rendering ----
 function getDurationBadge(j) {
   if (j.status === 'done') {
     const act = fmtDuration(j.actual_duration_s);
@@ -535,7 +954,7 @@ function createPreviewGrid(j) {
 
   const info = document.createElement('div');
   info.style.cssText = 'font-size:0.85em;color:#555;margin-top:0.6rem;';
-  info.innerHTML = `<b>5-Second Sample:</b> from ${esc(startFmt)} to ${esc(endFmt)} &middot; Select a profile below to launch the full pass:`;
+  info.innerHTML = `<b>5-Second Sample:</b> from ${esc(startFmt)} to ${esc(endFmt)} &middot; Select a profile below to launch full stabilization:`;
   container.appendChild(info);
 
   const grid = document.createElement('div');
@@ -558,15 +977,17 @@ function createPreviewGrid(j) {
     j.previews.forEach(p => {
       const pane = document.createElement('div');
       pane.className = 'preview-pane';
+      const engine = p.engine || (p.id === 'fast_deshake' ? 'deshake' : 'vidstab');
+      const engineBadgeCls = engine === 'deshake' ? 'engine-deshake' : 'engine-vidstab';
       pane.innerHTML = `
         <div class="preview-pane-header">
           <span>${esc(p.label || p.id)}</span>
-          <span class="badge" style="background:#eaf2fe;color:#185abc;">${esc(p.id)}</span>
+          <span class="engine-badge ${engineBadgeCls}">${esc(engine)}</span>
         </div>
         <video src="${esc(p.url)}" loop muted autoplay playsinline></video>
         <div class="preview-actions">
-          <button type="button" class="btn-full-pass" data-source-id="${esc(j.id)}" data-profile="${esc(p.id)}" style="background:#222;color:#fff;border-color:#222;">Full Pass</button>
-          <button type="button" class="btn-customize-pass" data-source-id="${esc(j.id)}" data-profile="${esc(p.id)}" data-name="${esc(j.name)}">Customize</button>
+          <button type="button" class="btn-full-pass btn-primary" data-source-id="${esc(j.source_job_id || j.id)}" data-profile-json="${esc(JSON.stringify(p))}">Full Pass</button>
+          <button type="button" class="btn-customize-pass" data-source-id="${esc(j.source_job_id || j.id)}" data-name="${esc(j.name)}" data-profile-json="${esc(JSON.stringify(p))}">Customize</button>
         </div>
       `;
       grid.appendChild(pane);
@@ -611,8 +1032,8 @@ function createCard(j) {
     durHtml +
     costHtml +
     `<span class="id">${esc(j.id)}</span>` +
-    (j.download_url ? `<a class="btn" href="${esc(j.download_url)}">Download</a>` : '') +
-    `<button type="button" class="reapply-btn" data-reapply="${esc(j.id)}" data-name="${esc(j.name)}">Re-run / Adjust</button>` +
+    (j.download_url ? `<a class="btn btn-primary" href="${esc(j.download_url)}">Download</a>` : '') +
+    `<button type="button" class="reapply-btn" data-reapply="${esc(j.source_job_id || j.id)}" data-name="${esc(j.name)}">Re-run / Adjust</button>` +
     `<button class="right" data-del="${esc(j.id)}">Delete</button>`;
   card.appendChild(row);
 
@@ -712,7 +1133,7 @@ function updateCard(card, j) {
   if (j.download_url) {
     if (!downloadBtn) {
       downloadBtn = document.createElement('a');
-      downloadBtn.className = 'btn';
+      downloadBtn.className = 'btn btn-primary';
       downloadBtn.textContent = 'Download';
       const reBtn = card.querySelector('.reapply-btn') || card.querySelector('[data-del]');
       if (reBtn) reBtn.before(downloadBtn);
@@ -723,22 +1144,6 @@ function updateCard(card, j) {
     }
   } else if (downloadBtn) {
     downloadBtn.remove();
-  }
-
-  let reapplyBtn = card.querySelector('.reapply-btn');
-  if (!reapplyBtn) {
-    reapplyBtn = document.createElement('button');
-    reapplyBtn.type = 'button';
-    reapplyBtn.className = 'reapply-btn';
-    reapplyBtn.textContent = 'Re-run / Adjust';
-    reapplyBtn.dataset.reapply = j.id;
-    reapplyBtn.dataset.name = j.name;
-    const delBtn = card.querySelector('[data-del]');
-    if (delBtn) delBtn.before(reapplyBtn);
-    else card.querySelector('.row').appendChild(reapplyBtn);
-  } else {
-    reapplyBtn.dataset.reapply = j.id;
-    reapplyBtn.dataset.name = j.name;
   }
 
   if (j.status === 'preview_ready') {
@@ -798,7 +1203,7 @@ async function refresh() {
 
   const container = $('#jobs');
   if (!jobs || jobs.length === 0) {
-    container.innerHTML = '<div class="card"><small>No jobs yet. Pick a shaky video above.</small></div>';
+    container.innerHTML = '<div class="card" style="color:#777;font-size:0.9em;">No active or completed jobs yet. Generate a preview from an uploaded video above.</div>';
     return;
   }
 
@@ -845,18 +1250,17 @@ $('#jobs').addEventListener('click', async e => {
   const fullPassBtn = e.target.closest('.btn-full-pass');
   if (fullPassBtn) {
     const sourceId = fullPassBtn.dataset.sourceId;
-    const profId = fullPassBtn.dataset.profile;
-    const profParams = PRESETS[profId]?.params || null;
+    const profObj = JSON.parse(fullPassBtn.dataset.profileJson);
     fullPassBtn.disabled = true;
     fullPassBtn.textContent = 'Queueing...';
     try {
       await api('POST', '/jobs', {
-        source_job_id: sourceId,
+        source_video_id: sourceId,
         mode: 'full',
-        vidstab: profParams,
-        downscale: !$('#dsWrap').hidden && $('#downscale').checked
+        profile: profObj
       });
       refresh();
+      window.scrollTo({ top: $('#jobs').offsetTop - 60, behavior: 'smooth' });
     } catch (err) {
       alert('Failed to start full pass: ' + err.message);
       fullPassBtn.disabled = false;
@@ -868,11 +1272,9 @@ $('#jobs').addEventListener('click', async e => {
   const customizeBtn = e.target.closest('.btn-customize-pass');
   if (customizeBtn) {
     const sourceId = customizeBtn.dataset.sourceId;
-    const profId = customizeBtn.dataset.profile;
     const filename = customizeBtn.dataset.name;
-    const profParams = PRESETS[profId]?.params || null;
-    setReapplyMode(sourceId, filename, profParams);
-    if (profId) setActivePreset(profId);
+    const profObj = JSON.parse(customizeBtn.dataset.profileJson);
+    setReapplyMode(sourceId, filename, profObj.params, profObj.engine || 'vidstab');
     return;
   }
 
@@ -884,6 +1286,11 @@ $('#jobs').addEventListener('click', async e => {
     return;
   }
 });
+
+// Initialization
+initTestingPresets();
+updateCustomProfilesDropdown();
+refreshVideos();
 refresh();
 updateReadouts();
 </script>

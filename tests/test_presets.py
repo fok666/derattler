@@ -65,14 +65,27 @@ class PresetsTest(unittest.TestCase):
             self.assertIn("description", p, f"Preset {key} missing 'description'")
             self.assertIn("category", p, f"Preset {key} missing 'category'")
             self.assertIn(p["category"], ("production", "testing"), f"Preset {key} has invalid category")
-            self.assertIn("params", p, f"Preset {key} missing 'params'")
-            # Must pass validate_vidstab
-            validated = web_handler.validate_vidstab(p["params"])
-            self.assertIsInstance(validated, dict)
+            # Check engine
+            self.assertIn("engine", p, f"Preset {key} missing 'engine'")
+            self.assertIn(p["engine"], ("vidstab", "deshake"), f"Preset {key} has invalid engine")
+            if p["engine"] == "vidstab":
+                validated = web_handler.validate_vidstab(p["params"])
+                self.assertIsInstance(validated, dict)
+
+    def test_presets_have_engine_and_fast_deshake_exists(self):
+        presets = worker_handler.load_presets()
+        self.assertIn("fast_deshake", presets)
+        self.assertEqual(presets["fast_deshake"]["engine"], "deshake")
+        self.assertEqual(presets["fast_deshake"]["params"]["edge"], "mirror")
+        for key, p in presets.items():
+            self.assertIn("engine", p, f"preset {key} missing engine")
+            self.assertIn(p["engine"], ("vidstab", "deshake"))
 
     def test_all_presets_build_valid_filters(self):
         presets = worker_handler.load_presets()
         for key, p in presets.items():
+            if p.get("engine") == "deshake":
+                continue
             det, trf = worker_handler.build_vidstab_filters("sample.trf", p["params"])
             self.assertTrue(det.startswith("vidstabdetect="), f"Invalid det filter for {key}: {det}")
             self.assertTrue(trf.startswith("vidstabtransform="), f"Invalid trf filter for {key}: {trf}")

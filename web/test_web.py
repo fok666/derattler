@@ -98,6 +98,35 @@ class VidstabValidationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             handler.validate_vidstab("not a dict")
 
+
+class DualEngineValidationTest(unittest.TestCase):
+    def test_validate_profile_vidstab(self):
+        p = {"engine": "vidstab", "label": "My Vidstab", "params": {"shakiness": 5, "smoothing": 20}}
+        res = handler.validate_profile(p)
+        self.assertEqual(res["engine"], "vidstab")
+        self.assertEqual(res["params"]["shakiness"], 5)
+        self.assertEqual(res["params"]["smoothing"], 20)
+
+    def test_validate_profile_deshake(self):
+        valid = {
+            "id": "test_ds",
+            "engine": "deshake",
+            "label": "My Deshake",
+            "params": {"rx": 32, "ry": 32, "edge": "clamp", "blocksize": 16, "contrast": 100, "search": 1}
+        }
+        res = handler.validate_profile(valid)
+        self.assertEqual(res["engine"], "deshake")
+        self.assertEqual(res["params"]["rx"], 32)
+        self.assertEqual(res["params"]["edge"], "clamp")
+
+    def test_validate_profile_deshake_invalid(self):
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "deshake", "params": {"rx": 999}})  # rx max 64
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "deshake", "params": {"edge": "invalid_edge"}})
+        with self.assertRaises(ValueError):
+            handler.validate_profile({"engine": "unknown_engine", "params": {}})
+
     def test_create_job_includes_vidstab_metadata(self):
         job = handler.create_job("test.mp4", "lambda", vidstab={"shakiness": 5})
         self.assertIn("x-amz-meta-vidstab", job["fields"])
@@ -379,6 +408,108 @@ class PreviewJobTest(unittest.TestCase):
         self.assertEqual(len(j["previews"]), 1)
         self.assertEqual(j["previews"][0]["id"], "handheld")
         self.assertEqual(j["sample_start_s"], 12.0)
+
+
+class StagedVideosAndJobsApiTest(unittest.TestCase):
+    @patch.object(handler.s3, "generate_presigned_post")
+    def test_create_staged_video(self, mock_post):
+        mock_post.return_value = {"url": "https://s3.example.com", "fields": {"key": "raw/job1/clip.mp4"}}
+        res = handler.create_staged_video("clip.mp4", duration=42.0, width=1920, height=1080)
+        self.assertIn("video_id", res)
+        self.assertEqual(res["filename"], "clip.mp4")
+        self.assertEqual(res["url"], "https://s3.example.com")
+        mock_post.assert_called_once()
+        args, kwargs = mock_post.call_args
+        self.assertTrue(args[1].startswith("raw/"))
+        self.assertEqual(kwargs["Fields"]["x-amz-meta-duration"], "42")
+        self.assertEqual(kwargs["Fields"]["x-amz-meta-width"], "1920")
+        self.assertEqual(kwargs["Fields"]["x-amz-meta-height"], "1080")
+
+    @patch.object(handler.s3, "get_paginator")
+    @patch.object(handler, "_presign", side_effect=lambda k: f"https://example.com/{k}")
+    def test_list_staged_videos(self, mock_presign, mock_paginator):
+        vid_id = "20260924-120000-abcd"
+        mock_page = {
+            "Contents": [
+                {
+                    "Key": f"raw/{vid_id}/clip.mp4",
+                    "Size": 1024 * 1024,
+                    "LastModified": NOW
+                },
+                {
+                    "Key": f"raw/{vid_id}/meta_42s_1920x1080",
+                    "Size": 0,
+                    "LastModified": NOW
+                }
+            ]
+        }
+        paginator_instance = MagicMock()
+        paginator_instance.paginate.return_value = [mock_page]
+        mock_paginator.return_value = paginator_instance
+
+        videos = handler.list_staged_videos()
+        self.assertEqual(len(videos), 1)
+        v = videos[0]
+        self.assertEqual(v["id"], vid_id)
+        self.assertEqual(v["name"], "clip.mp4")
+        self.assertEqual(v["duration"], 42)
+        self.assertEqual(v["width"], 1920)
+        self.assertEqual(v["height"], 1080)
+        self.assertEqual(v["url"], f"https://example.com/raw/{vid_id}/clip.mp4")
+
+    @patch.object(handler.s3, "list_objects_v2")
+    @patch.object(handler.s3, "copy_object")
+    @patch.object(handler.s3, "put_object")
+    def test_create_preview_job_from_staged_video(self, mock_put, mock_copy, mock_list):
+        vid_id = "20260924-120000-abcd"
+        mock_list.return_value = {"Contents": [{"Key": f"raw/{vid_id}/clip.mp4"}]}
+        profiles = [
+            {"id": "c1", "engine": "deshake", "label": "Custom Deshake", "params": {"rx": 32}},
+            "handheld"
+        ]
+        res = handler.dispatch_job(source_id=vid_id, mode="preview", sample_start_s=8.5, profiles=profiles)
+        self.assertEqual(res["status"], "queued")
+        self.assertEqual(res["name"], "clip.mp4")
+        mock_copy.assert_called_once()
+        meta = mock_copy.call_args[1]["Metadata"]
+        self.assertEqual(meta["mode"], "preview")
+        self.assertEqual(meta["sample-start"], "8.5")
+        mock_put.assert_any_call(Bucket=handler.BUCKET, Key=f"in/{res['id']}/profiles.json",
+                                 Body=unittest.mock.ANY, ContentType="application/json")
+
+    @patch.object(handler.s3, "list_objects_v2")
+    @patch.object(handler.s3, "copy_object")
+    @patch.object(handler.s3, "put_object")
+    def test_create_full_job_with_deshake_engine(self, mock_put, mock_copy, mock_list):
+        vid_id = "20260924-120000-abcd"
+        mock_list.return_value = {"Contents": [{"Key": f"raw/{vid_id}/clip.mp4"}]}
+        prof = {"id": "c1", "engine": "deshake", "params": {"rx": 32, "ry": 32}}
+        res = handler.dispatch_job(source_id=vid_id, mode="full", profile=prof)
+        self.assertEqual(res["status"], "queued")
+        mock_copy.assert_called_once()
+        meta = mock_copy.call_args[1]["Metadata"]
+        self.assertEqual(meta["mode"], "full")
+        self.assertEqual(meta["engine"], "deshake")
+        parsed = json.loads(meta["params"])
+        self.assertEqual(parsed["rx"], 32)
+
+    def test_videos_routing(self):
+        with patch.object(handler, "create_staged_video", return_value={"video_id": "vid1", "url": "https://s3"}):
+            r = handler.handler({
+                "rawPath": "/videos",
+                "requestContext": {"http": {"method": "POST"}},
+                "headers": {"authorization": "Bearer secret"},
+                "body": json.dumps({"filename": "clip.mp4"})
+            }, None)
+            self.assertEqual(r["statusCode"], 200)
+
+        with patch.object(handler, "list_staged_videos", return_value=[{"id": "vid1"}]):
+            r = handler.handler({
+                "rawPath": "/videos",
+                "requestContext": {"http": {"method": "GET"}},
+                "headers": {"authorization": "Bearer secret"}
+            }, None)
+            self.assertEqual(r["statusCode"], 200)
 
 
 if __name__ == "__main__":

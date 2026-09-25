@@ -49,7 +49,7 @@ resource "aws_s3_bucket" "b" {
 resource "aws_s3_bucket_lifecycle_configuration" "b" {
   bucket = aws_s3_bucket.b.id
   dynamic "rule" {
-    for_each = toset(["in/", "out/"]) # code/ must survive
+    for_each = toset(["in/", "out/", "raw/"]) # code/ must survive
     content {
       id     = "expire-${trimsuffix(rule.value, "/")}"
       status = "Enabled"

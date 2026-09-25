@@ -166,6 +166,7 @@ def list_jobs():
                     previews.append({
                         "id": pid,
                         "label": p.get("label", pid),
+                        "engine": p.get("engine", "vidstab"),
                         "params": p.get("params"),
                         "url": _presign(f"out/{j['id']}/sample_{pid}.mp4")
                     })
@@ -262,6 +263,63 @@ def validate_vidstab(raw):
     return res
 
 
+DEFAULT_DESHAKE = {
+    "rx": 64,
+    "ry": 64,
+    "edge": "mirror",
+    "blocksize": 32,
+    "contrast": 125,
+    "search": 0,
+}
+
+
+def validate_deshake(raw):
+    if raw is None:
+        return dict(DEFAULT_DESHAKE)
+    if not isinstance(raw, dict):
+        raise ValueError("deshake parameters must be an object")
+
+    res = dict(DEFAULT_DESHAKE)
+    for k, v in raw.items():
+        if k not in DEFAULT_DESHAKE:
+            raise ValueError(f"unknown deshake parameter: {k}")
+        res[k] = v
+
+    if not isinstance(res["rx"], int) or isinstance(res["rx"], bool) or not (1 <= res["rx"] <= 64):
+        raise ValueError("rx must be an integer between 1 and 64")
+    if not isinstance(res["ry"], int) or isinstance(res["ry"], bool) or not (1 <= res["ry"] <= 64):
+        raise ValueError("ry must be an integer between 1 and 64")
+    if res["edge"] not in ("mirror", "blank", "original", "clamp"):
+        raise ValueError("edge must be 'mirror', 'blank', 'original', or 'clamp'")
+    if res["blocksize"] not in (4, 8, 16, 32, 64):
+        raise ValueError("blocksize must be 4, 8, 16, 32, or 64")
+    if not isinstance(res["contrast"], int) or isinstance(res["contrast"], bool) or not (1 <= res["contrast"] <= 255):
+        raise ValueError("contrast must be an integer between 1 and 255")
+    if res["search"] not in (0, 1):
+        raise ValueError("search must be 0 (exhaustive) or 1 (16x16)")
+
+    return res
+
+
+def validate_profile(prof):
+    if not isinstance(prof, dict):
+        raise ValueError("profile must be an object")
+    engine = prof.get("engine", "vidstab")
+    if engine not in ("vidstab", "deshake"):
+        raise ValueError(f"unknown engine: {engine}")
+
+    raw_params = prof.get("params", {})
+    if engine == "vidstab":
+        validated_params = validate_vidstab(raw_params)
+    elif engine == "deshake":
+        validated_params = validate_deshake(raw_params)
+
+    res = dict(prof)
+    res["engine"] = engine
+    res["params"] = validated_params
+    return res
+
+
 def validate_profiles(profiles):
     if not profiles:
         return ["handheld", "mild", "action"]
@@ -314,28 +372,141 @@ def create_job(filename, backend=None, downscale=False, vidstab=None, duration=N
     return {"id": job_id, "backend": "ec2", **post}
 
 
-def reapply_job(source_job_id, backend=None, downscale=False, vidstab=None, mode=None, profiles=None):
-    if not isinstance(source_job_id, str) or not JOB_ID.fullmatch(source_job_id):
-        raise ValueError(f"invalid source job ID: {source_job_id}")
-    resp = s3.list_objects_v2(Bucket=BUCKET, Prefix=f"in/{source_job_id}/")
-    contents = resp.get("Contents", [])
-    if not contents:
-        raise ValueError(f"source job {source_job_id} input file not found or expired")
-    src_key = contents[0]["Key"]
-    filename = os.path.basename(src_key)
+def create_staged_video(filename, duration=None, width=None, height=None):
+    name = UNSAFE.sub("_", os.path.basename(filename))[-100:] or "video"
+    vid_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
+    prefix = f"raw/{vid_id}"
+    fields = {}
+    conditions = [["content-length-range", 0, MAX_BYTES]]
+    if duration is not None:
+        dur_str = str(int(round(float(duration))))
+        fields["x-amz-meta-duration"] = dur_str
+        conditions.append({"x-amz-meta-duration": dur_str})
+    if width is not None:
+        w_str = str(int(width))
+        fields["x-amz-meta-width"] = w_str
+        conditions.append({"x-amz-meta-width": w_str})
+    if height is not None:
+        h_str = str(int(height))
+        fields["x-amz-meta-height"] = h_str
+        conditions.append({"x-amz-meta-height": h_str})
 
+    if duration is not None and width is not None and height is not None:
+        try:
+            meta_key = f"{prefix}/meta_{int(round(float(duration)))}s_{int(width)}x{int(height)}"
+            s3.put_object(Bucket=BUCKET, Key=meta_key, Body=b"")
+        except Exception:
+            pass
+
+    post = s3.generate_presigned_post(BUCKET, f"{prefix}/{name}", Fields=fields,
+                                      Conditions=conditions, ExpiresIn=URL_TTL)
+    return {"video_id": vid_id, "filename": name, **post}
+
+
+def list_staged_videos():
+    videos = {}
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix="raw/"):
+        for o in page.get("Contents", []):
+            parts = o["Key"].split("/", 2)
+            if len(parts) != 3 or not JOB_ID.fullmatch(parts[1]):
+                continue
+            vid_id, fname = parts[1], parts[2]
+            v = videos.setdefault(vid_id, {
+                "id": vid_id, "name": "?", "size": 0, "created_at": parse_created_at(vid_id),
+                "duration": None, "width": None, "height": None, "url": ""
+            })
+            if fname.startswith("meta_"):
+                m = re.match(r"meta_(\d+)s_(\d+)x(\d+)", fname)
+                if m:
+                    v["duration"] = int(m.group(1))
+                    v["width"] = int(m.group(2))
+                    v["height"] = int(m.group(3))
+            else:
+                v["name"] = fname
+                v["size"] = o.get("Size", 0)
+                v["url"] = _presign(o["Key"])
+
+    result = [v for v in videos.values() if v["url"]]
+    return sorted(result, key=lambda x: x["id"], reverse=True)
+
+
+def delete_staged_video(video_id):
+    if not isinstance(video_id, str) or not JOB_ID.fullmatch(video_id):
+        raise ValueError(f"invalid video ID: {video_id}")
+    keys = [{"Key": o["Key"]} for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"raw/{video_id}/")
+            for o in page.get("Contents", [])]
+    if keys:
+        s3.delete_objects(Bucket=BUCKET, Delete={"Objects": keys})
+
+
+def dispatch_job(source_id, mode="preview", sample_start_s=None, sample_duration_s=5.0, downscale=False,
+                 profiles=None, profile=None, vidstab=None):
+    if not isinstance(source_id, str) or not JOB_ID.fullmatch(source_id):
+        raise ValueError(f"invalid source ID: {source_id}")
+
+    src_key = None
+    for prefix in (f"raw/{source_id}/", f"in/{source_id}/"):
+        resp = s3.list_objects_v2(Bucket=BUCKET, Prefix=prefix)
+        for obj in resp.get("Contents", []):
+            fname = os.path.basename(obj["Key"])
+            if not fname.startswith("meta_"):
+                src_key = obj["Key"]
+                break
+        if src_key:
+            break
+
+    if not src_key:
+        raise ValueError(f"source {source_id} file not found or expired")
+
+    filename = os.path.basename(src_key)
     new_job_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
     dst_key = f"in/{new_job_id}/{filename}"
 
-    meta = {"source-job": source_job_id}
+    meta = {"source-job": source_id}
     if downscale:
         meta["downscale"] = "1080p"
+
     if mode == "preview":
         meta["mode"] = "preview"
-        meta["profiles"] = ",".join(validate_profiles(profiles))
+        if sample_start_s is not None and str(sample_start_s).strip() != "":
+            meta["sample-start"] = str(sample_start_s)
+        if sample_duration_s:
+            meta["sample-duration"] = str(sample_duration_s)
+
+        if profiles:
+            validated_profiles = []
+            for p in profiles:
+                if isinstance(p, dict):
+                    validated_profiles.append(validate_profile(p))
+                elif isinstance(p, str):
+                    known = load_presets()
+                    if p in known:
+                        pr = dict(known[p])
+                        pr["id"] = p
+                        validated_profiles.append(pr)
+                    else:
+                        raise ValueError(f"unknown profile: {p}")
+            if any(isinstance(p, dict) for p in profiles):
+                s3.put_object(
+                    Bucket=BUCKET,
+                    Key=f"in/{new_job_id}/profiles.json",
+                    Body=json.dumps(validated_profiles).encode("utf-8"),
+                    ContentType="application/json"
+                )
+            meta["profiles"] = ",".join(p.get("id", str(p)) if isinstance(p, dict) else str(p) for p in validated_profiles)
+        else:
+            meta["profiles"] = "handheld,mild,action"
     else:
-        validated_vs = validate_vidstab(vidstab)
-        meta["vidstab"] = json.dumps(validated_vs, separators=(',', ':'))
+        meta["mode"] = "full"
+        if profile and isinstance(profile, dict):
+            vp = validate_profile(profile)
+            meta["engine"] = vp["engine"]
+            meta["params"] = json.dumps(vp["params"], separators=(',', ':'))
+        elif vidstab:
+            meta["engine"] = "vidstab"
+            validated_vs = validate_vidstab(vidstab)
+            meta["params"] = json.dumps(validated_vs, separators=(',', ':'))
+            meta["vidstab"] = meta["params"]
 
     s3.copy_object(
         Bucket=BUCKET,
@@ -344,8 +515,14 @@ def reapply_job(source_job_id, backend=None, downscale=False, vidstab=None, mode
         Metadata=meta,
         MetadataDirective="REPLACE"
     )
-    s3.put_object(Bucket=BUCKET, Key=f"out/{new_job_id}/source_{source_job_id}", Body=b"")
-    return {"id": new_job_id, "status": "queued", "name": filename, "source_job_id": source_job_id, "backend": "ec2"}
+    s3.put_object(Bucket=BUCKET, Key=f"out/{new_job_id}/source_{source_id}", Body=b"")
+    return {"id": new_job_id, "status": "queued", "name": filename, "source_id": source_id, "source_job_id": source_id, "backend": "ec2", "mode": mode}
+
+
+def reapply_job(source_job_id, backend=None, downscale=False, vidstab=None, mode=None, profiles=None, profile=None,
+                sample_start_s=None, sample_duration_s=5.0):
+    return dispatch_job(source_job_id, mode=mode or "full", sample_start_s=sample_start_s, sample_duration_s=sample_duration_s,
+                        downscale=downscale, profiles=profiles, profile=profile, vidstab=vidstab)
 
 
 def delete_job(job_id):
@@ -368,18 +545,41 @@ def handler(event, context):
         return _resp(200, load_presets())
     if not hmac.compare_digest(event.get("headers", {}).get("authorization", ""), "Bearer " + TOKEN):
         return _resp(401, {"error": "bad token"})
+    if method == "GET" and path == "/videos":
+        return _resp(200, list_staged_videos())
+    if method == "POST" and path == "/videos":
+        raw = event.get("body") or "{}"
+        body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
+        try:
+            return _resp(200, create_staged_video(str(body.get("filename", "video")),
+                                                  duration=body.get("duration"),
+                                                  width=body.get("width"),
+                                                  height=body.get("height")))
+        except ValueError as e:
+            return _resp(400, {"error": str(e)})
+    m_vid = re.fullmatch(r"/videos/(\d{8}-\d{6}-[0-9a-f]{4})", path)
+    if method == "DELETE" and m_vid:
+        try:
+            delete_staged_video(m_vid.group(1))
+            return _resp(204)
+        except ValueError as e:
+            return _resp(400, {"error": str(e)})
     if method == "GET" and path == "/jobs":
         return _resp(200, list_jobs())
     if method == "POST" and path == "/jobs":
         raw = event.get("body") or "{}"
         body = json.loads(base64.b64decode(raw) if event.get("isBase64Encoded") else raw)
         try:
-            if body.get("source_job_id"):
-                return _resp(200, reapply_job(body["source_job_id"], backend=body.get("backend"),
-                                              downscale=bool(body.get("downscale")),
-                                              vidstab=body.get("vidstab"),
-                                              mode=body.get("mode"),
-                                              profiles=body.get("profiles")))
+            src_id = body.get("source_video_id") or body.get("source_id") or body.get("source_job_id")
+            if src_id:
+                return _resp(200, dispatch_job(src_id,
+                                               mode=body.get("mode", "preview" if body.get("profiles") else "full"),
+                                               sample_start_s=body.get("sample_start_s"),
+                                               sample_duration_s=body.get("sample_duration_s", 5.0),
+                                               downscale=bool(body.get("downscale")),
+                                               profiles=body.get("profiles"),
+                                               profile=body.get("profile"),
+                                               vidstab=body.get("vidstab")))
             return _resp(200, create_job(str(body.get("filename", "video")), body.get("backend"),
                                          bool(body.get("downscale")), body.get("vidstab"),
                                          duration=body.get("duration"), width=body.get("width"),
