@@ -179,6 +179,19 @@ class PresetsTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(d, "benchmark_results.json")))
         self.assertTrue(os.path.exists(os.path.join(d, "comparison_viewer.html")))
 
+    def test_infra_cloudfront_routes_all_api_endpoints(self):
+        main_tf_path = os.path.join(ROOT_DIR, "infra", "main.tf")
+        with open(main_tf_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # CloudFront must route all web API endpoints to lambda-web-api so browser doesn't hit S3 403
+        for endpoint in ("/jobs*", "/videos*", "/presets"):
+            self.assertIn(
+                f'path_pattern             = "{endpoint}"',
+                content,
+                f"Missing CloudFront ordered_cache_behavior for {endpoint} in infra/main.tf"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
